@@ -8,6 +8,12 @@ import type { RoomManager } from './RoomManager.js';
 
 const validEmoteKeys = new Set(EMOTE_LIST.map((e) => e.key));
 
+function ack(cb: unknown, res: unknown) {
+  if (typeof cb === 'function') {
+    (cb as (r: unknown) => void)(res);
+  }
+}
+
 export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
   io.on('connection', (socket: Socket) => {
     let lastEmoteAt = 0;
@@ -22,7 +28,7 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
         );
         socket.join(room.id);
         roomManager.broadcastState(room);
-        cb?.({
+        ack(cb, {
           ok: true,
           roomId: room.id,
           playerId: player.id,
@@ -45,11 +51,11 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
           payload?.sessionToken
         );
         if (!res.ok) {
-          cb?.(res);
+          ack(cb, res);
           return;
         }
         socket.join(res.room.id);
-        cb?.({
+        ack(cb, {
           ok: true,
           roomId: res.room.id,
           playerId: res.player.id,
@@ -63,29 +69,34 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
     socket.on(
       'room:updateProfile',
       (payload: Partial<PlayerProfile>, cb?: (res: unknown) => void) => {
-        cb?.(roomManager.updateProfile(socket.id, payload ?? {}));
+        const res = roomManager.updateProfile(socket.id, payload ?? {});
+        ack(cb, res);
       }
     );
 
     socket.on('room:toggleReady', (cb?: (res: unknown) => void) => {
-      cb?.(roomManager.toggleReady(socket.id));
+      const res = roomManager.toggleReady(socket.id);
+      ack(cb, res);
     });
 
     socket.on('room:start', (cb?: (res: unknown) => void) => {
-      cb?.(roomManager.startGame(socket.id));
+      const res = roomManager.startGame(socket.id);
+      ack(cb, res);
     });
 
     socket.on('room:rematch', (cb?: (res: unknown) => void) => {
-      cb?.(roomManager.rematch(socket.id));
+      const res = roomManager.rematch(socket.id);
+      ack(cb, res);
     });
 
     socket.on(
       'game:reload',
       (payload: { discardCardId?: string } | undefined, cb?: (res: unknown) => void) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         roomManager.touch(bound.room);
-        cb?.(bound.room.engine.reload(bound.player.id, payload?.discardCardId));
+        const res = bound.room.engine.reload(bound.player.id, payload?.discardCardId);
+        ack(cb, res);
       }
     );
 
@@ -96,64 +107,69 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
         cb?: (res: unknown) => void
       ) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         roomManager.touch(bound.room);
-        cb?.(
-          bound.room.engine.capture(
-            bound.player.id,
-            payload?.cardIds ?? [],
-            payload?.targetSlotIndex ?? -1,
-            payload?.approach
-          )
+        const res = bound.room.engine.capture(
+          bound.player.id,
+          payload?.cardIds ?? [],
+          payload?.targetSlotIndex ?? -1,
+          payload?.approach
         );
+        ack(cb, res);
       }
     );
 
     socket.on('game:useWatermelon', (cb?: (res: unknown) => void) => {
       const bound = roomManager.getBinding(socket.id);
-      if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
       roomManager.touch(bound.room);
-      cb?.(bound.room.engine.useWatermelon(bound.player.id));
+      const res = bound.room.engine.useWatermelon(bound.player.id);
+      ack(cb, res);
     });
 
     socket.on(
       'game:usePumpkin',
       (payload: { diceIndices: number[] }, cb?: (res: unknown) => void) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         roomManager.touch(bound.room);
-        cb?.(bound.room.engine.usePumpkin(bound.player.id, payload?.diceIndices ?? []));
+        const res = bound.room.engine.usePumpkin(bound.player.id, payload?.diceIndices ?? []);
+        ack(cb, res);
       }
     );
 
     socket.on('game:useNectar', (cb?: (res: unknown) => void) => {
       const bound = roomManager.getBinding(socket.id);
-      if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
       roomManager.touch(bound.room);
-      cb?.(bound.room.engine.useNectar(bound.player.id));
+      const res = bound.room.engine.useNectar(bound.player.id);
+      ack(cb, res);
     });
 
     socket.on('game:useCanoe', (cb?: (res: unknown) => void) => {
       const bound = roomManager.getBinding(socket.id);
-      if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
       roomManager.touch(bound.room);
-      cb?.(bound.room.engine.useCanoe(bound.player.id));
+      const res = bound.room.engine.useCanoe(bound.player.id);
+      ack(cb, res);
     });
 
     socket.on('game:confirmCapture', (cb?: (res: unknown) => void) => {
       const bound = roomManager.getBinding(socket.id);
-      if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
       roomManager.touch(bound.room);
-      cb?.(bound.room.engine.confirmCapture(bound.player.id));
+      const res = bound.room.engine.confirmCapture(bound.player.id);
+      ack(cb, res);
     });
 
     socket.on(
       'game:failDiscard',
       (payload: { cardId: string }, cb?: (res: unknown) => void) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         roomManager.touch(bound.room);
-        cb?.(bound.room.engine.failDiscard(bound.player.id, payload?.cardId ?? ''));
+        const res = bound.room.engine.failDiscard(bound.player.id, payload?.cardId ?? '');
+        ack(cb, res);
       }
     );
 
@@ -161,9 +177,10 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
       'game:eventChoice',
       (payload: { cardId: string }, cb?: (res: unknown) => void) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         roomManager.touch(bound.room);
-        cb?.(bound.room.engine.submitEventChoice(bound.player.id, payload?.cardId ?? ''));
+        const res = bound.room.engine.submitEventChoice(bound.player.id, payload?.cardId ?? '');
+        ack(cb, res);
       }
     );
 
@@ -171,9 +188,9 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
       'chat:send',
       (payload: { text: string }, cb?: (res: unknown) => void) => {
         const bound = roomManager.getBinding(socket.id);
-        if (!bound) return cb?.({ ok: false, error: 'Chưa vào phòng.' });
+        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
         const clean = (payload?.text ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
-        if (!clean) return cb?.({ ok: false });
+        if (!clean) return ack(cb, { ok: false });
         roomManager.touch(bound.room);
         bound.room.engine.addLog({
           kind: 'chat',
@@ -183,7 +200,7 @@ export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
           text: clean,
         });
         roomManager.broadcastState(bound.room);
-        cb?.({ ok: true });
+        ack(cb, { ok: true });
       }
     );
 

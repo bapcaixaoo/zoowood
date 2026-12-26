@@ -36,7 +36,7 @@ function loadProfile(): PlayerProfile {
 
 function loadSessionToken(): string | undefined {
   try {
-    return localStorage.getItem(STORAGE_SESSION) || undefined;
+    return sessionStorage.getItem(STORAGE_SESSION) || undefined;
   } catch {
     return undefined;
   }
@@ -157,7 +157,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setIdentity: (playerId, sessionToken) => {
     try {
-      localStorage.setItem(STORAGE_SESSION, sessionToken);
+      sessionStorage.setItem(STORAGE_SESSION, sessionToken);
     } catch {
       // ignore
     }

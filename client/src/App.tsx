@@ -347,6 +347,12 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleCapture, handleConfirmCapture, handleReload, toggleFullscreen]);
 
+  const handleActionAck = useCallback((res: { ok?: boolean; error?: string }) => {
+    if (res && !res.ok && res.error) {
+      useGameStore.getState().showToast(res.error, 'error');
+    }
+  }, []);
+
   const inGame = Boolean(gameState && gameState.phase !== 'lobby');
 
   return (
@@ -364,8 +370,8 @@ export function App() {
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onUpdateProfile={handleUpdateProfile}
-          onToggleReady={() => socket.emit('room:toggleReady')}
-          onStartGame={() => socket.emit('room:start')}
+          onToggleReady={() => socket.emit('room:toggleReady', handleActionAck)}
+          onStartGame={() => socket.emit('room:start', handleActionAck)}
         />
       ) : (
         <GameBoard
@@ -378,16 +384,22 @@ export function App() {
 
       {/* Modals & Drawers */}
       <CaptureOverlay
-        onUsePumpkin={(indices) => socket.emit('game:usePumpkin', { diceIndices: indices })}
-        onUseNectar={() => socket.emit('game:useNectar')}
-        onUseCanoe={() => socket.emit('game:useCanoe')}
+        onUsePumpkin={(indices) =>
+          socket.emit('game:usePumpkin', { diceIndices: indices }, handleActionAck)
+        }
+        onUseNectar={() => socket.emit('game:useNectar', handleActionAck)}
+        onUseCanoe={() => socket.emit('game:useCanoe', handleActionAck)}
         onConfirm={handleConfirmCapture}
-        onFailDiscard={(cardId) => socket.emit('game:failDiscard', { cardId })}
+        onFailDiscard={(cardId) =>
+          socket.emit('game:failDiscard', { cardId }, handleActionAck)
+        }
       />
       <EventBannerModal
-        onSubmitChoice={(cardId) => socket.emit('game:eventChoice', { cardId })}
+        onSubmitChoice={(cardId) =>
+          socket.emit('game:eventChoice', { cardId }, handleActionAck)
+        }
       />
-      <GameOverModal onRematch={() => socket.emit('room:rematch')} />
+      <GameOverModal onRematch={() => socket.emit('room:rematch', handleActionAck)} />
       <RulesModal />
       <EmoteChatDrawer
         onSendChat={(text) => socket.emit('chat:send', { text })}
