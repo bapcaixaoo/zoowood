@@ -22,12 +22,20 @@ function ensureRenderer() {
   }
   if (renderer) return;
 
-  renderer = new THREE.WebGLRenderer({
-    alpha: true,
-    antialias: true,
-    preserveDrawingBuffer: true,
-    powerPreference: 'low-power',
-  });
+  try {
+    renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'low-power',
+    });
+  } catch {
+    renderer = null;
+    scene = null;
+    camera = null;
+    loader = null;
+    return;
+  }
   renderer.setPixelRatio(1);
   renderer.setSize(SIZE, SIZE, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -92,7 +100,14 @@ async function processQueue() {
     }
 
     ensureRenderer();
-    if (!renderer || !scene || !camera || !loader) break;
+    if (!renderer || !scene || !camera || !loader) {
+      IN_FLIGHT.delete(file);
+      while (QUEUE.length > 0) {
+        IN_FLIGHT.delete(QUEUE.shift()!);
+      }
+      processing = false;
+      return;
+    }
 
     try {
       const gltf = await loader.loadAsync(`/assets/pets/${file}`);

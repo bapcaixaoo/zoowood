@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Send, X } from 'lucide-react';
-import { EMOTE_LIST, getPlayerColorMeta } from '@zoowood/shared';
+import { EMOTE_LIST, getPlayerColorMeta, type SanitizedGameState } from '@zoowood/shared';
 import { useGameStore } from '../store/useGameStore';
 import { audio } from '../lib/audio';
+
+const EMPTY_LOGS: SanitizedGameState['logs'] = [];
 
 export function EmoteChatDrawer({
   onSendChat,
@@ -13,7 +15,7 @@ export function EmoteChatDrawer({
 }) {
   const open = useGameStore((s) => s.chatOpen);
   const setOpen = useGameStore((s) => s.setChatOpen);
-  const logs = useGameStore((s) => s.gameState?.logs ?? []);
+  const logs = useGameStore((s) => s.gameState?.logs) ?? EMPTY_LOGS;
   const [text, setText] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
 
