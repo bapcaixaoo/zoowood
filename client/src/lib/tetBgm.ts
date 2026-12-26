@@ -1,13 +1,16 @@
-import { TET_BGM_TRACKS, YOUTUBE_TET_VIDEO_ID } from '@zoowood/shared';
+import { TET_PLAYLIST, TET_VIDEO_ID, type TetTrack } from '@zoowood/shared';
+
+const STORAGE_BGM_VOL = 'zoowood_bgm_vol';
+const STORAGE_BGM_MUTE = 'zoowood_bgm_mute';
 
 interface YTPlayer {
   playVideo: () => void;
   pauseVideo: () => void;
-  seekTo: (seconds: number, allowSeekAhead: boolean) => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (vol: number) => void;
   getCurrentTime: () => number;
-  getPlayerState: () => number;
-  destroy: () => void;
+  mute: () => void;
+  unMute: () => void;
 }
 
 declare global {
@@ -16,174 +19,126 @@ declare global {
       Player: new (
         el: string | HTMLElement,
         opts: {
-          height: string | number;
-          width: string | number;
+          height: string;
+          width: string;
           videoId: string;
-          playerVars?: Record<string, string | number>;
+          playerVars?: Record<string, number | string>;
           events?: {
             onReady?: () => void;
             onStateChange?: (e: { data: number }) => void;
-            onError?: () => void;
           };
-        }
+        },
       ) => YTPlayer;
     };
     onYouTubeIframeAPIReady?: () => void;
   }
 }
 
-export interface BgmSnapshot {
+export interface BgmState {
   enabled: boolean;
+  muted: boolean;
   volume: number;
-  currentTrackIndex: number;
-  isPlaying: boolean;
-  isReady: boolean;
-  userInteracted: boolean;
+  trackIndex: number;
+  trackTitle: string;
+  playing: boolean;
 }
 
-type Listener = (snap: BgmSnapshot) => void;
+type Listener = (s: BgmState) => void;
 
-const STORAGE_ENABLED = 'zoowood_bgm_enabled';
-const STORAGE_VOLUME = 'zoowood_bgm_vol';
-
-function pickRandomOther(currentIdx: number): number {
-  if (TET_BGM_TRACKS.length <= 1) return 0;
-  let next = Math.floor(Math.random() * TET_BGM_TRACKS.length);
-  if (next === currentIdx) {
-    next = (next + 1 + Math.floor(Math.random() * (TET_BGM_TRACKS.length - 1))) % TET_BGM_TRACKS.length;
-  }
-  return next;
-}
-
-class TetBgmController {
+class TetBgmManager {
   private player: YTPlayer | null = null;
-  private loadingScript = false;
-  private boundaryTimer: number | null = null;
+  private ready = false;
+  private initialized = false;
+  private trackIndex = 0;
+  private volume = 0.35;
+  private muted = false;
+  private playing = false;
+  private ducked = false;
   private duckTimer: number | null = null;
-  private listeners = new Set<Listener>();
-
-  private state: BgmSnapshot = {
-    enabled: true,
-    volume: 42,
-    currentTrackIndex: Math.floor(Math.random() * TET_BGM_TRACKS.length),
-    isPlaying: false,
-    isReady: false,
-    userInteracted: false,
-  };
+  private checkTimer: number | null = null;
+  private listeners: Set<Listener> = new Set();
 
   constructor() {
+    this.trackIndex = Math.floor(Math.random() * TET_PLAYLIST.length);
     try {
-      const savedEnabled = localStorage.getItem(STORAGE_ENABLED);
-      const savedVol = localStorage.getItem(STORAGE_VOLUME);
-      if (savedEnabled !== null) this.state.enabled = savedEnabled === '1';
-      if (savedVol !== null) {
-        this.state.volume = Math.max(0, Math.min(100, Number(savedVol)));
-      }
+      const v = localStorage.getItem(STORAGE_BGM_VOL);
+      if (v !== null) this.volume = Math.max(0, Math.min(1, Number(v)));
+      this.muted = localStorage.getItem(STORAGE_BGM_MUTE) === '1';
     } catch {
       // ignore
     }
-  }
-
-  getSnapshot(): BgmSnapshot {
-    return { ...this.state };
   }
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
-    fn(this.getSnapshot());
+    fn(this.getState());
     return () => this.listeners.delete(fn);
   }
 
-  private emit() {
-    const snap = this.getSnapshot();
-    for (const fn of this.listeners) fn(snap);
+  private emit(): void {
+    const state = this.getState();
+    for (const fn of this.listeners) fn(state);
   }
 
-  private persist() {
-    try {
-      localStorage.setItem(STORAGE_ENABLED, this.state.enabled ? '1' : '0');
-      localStorage.setItem(STORAGE_VOLUME, String(Math.round(this.state.volume)));
-    } catch {
-      // ignore
-    }
+  getCurrentTrack(): TetTrack {
+    return TET_PLAYLIST[this.trackIndex] ?? TET_PLAYLIST[0];
   }
 
-  /** Must be called on user's first click/tap so browser autoplay allows playback */
-  unlockAndMaybeStart() {
-    if (this.state.userInteracted) return;
-    this.state.userInteracted = true;
-    this.emit();
-    if (this.state.enabled) {
-      this.ensurePlayer(() => {
-        this.playTrack(this.state.currentTrackIndex);
-      });
-    }
+  getState(): BgmState {
+    return {
+      enabled: this.initialized,
+      muted: this.muted,
+      volume: this.volume,
+      trackIndex: this.trackIndex,
+      trackTitle: this.getCurrentTrack().title,
+      playing: this.playing && !this.muted,
+    };
   }
 
-  private ensurePlayer(onReadyCallback?: () => void) {
-    if (this.state.isReady && this.player) {
-      onReadyCallback?.();
+  unlockAndStart(): void {
+    if (this.initialized) {
+      if (this.ready && !this.muted && !this.playing) {
+        this.playCurrent();
+      }
       return;
     }
+    this.initialized = true;
+    this.loadApi();
+  }
 
-    if (typeof document === 'undefined') return;
-    let host = document.getElementById('zoowood-yt-host');
-    if (!host) {
-      host = document.createElement('div');
-      host.id = 'zoowood-yt-host';
-      host.style.position = 'fixed';
-      host.style.left = '-9999px';
-      host.style.top = '-9999px';
-      host.style.width = '1px';
-      host.style.height = '1px';
-      host.style.pointerEvents = 'none';
-      host.style.opacity = '0';
-      document.body.appendChild(host);
-    }
-
-    const create = () => {
-      if (this.player || !window.YT?.Player) return;
-      const mount = document.createElement('div');
-      mount.id = 'zoowood-yt-player';
-      host!.innerHTML = '';
-      host!.appendChild(mount);
-
-      this.player = new window.YT.Player(mount, {
-        height: 1,
-        width: 1,
-        videoId: YOUTUBE_TET_VIDEO_ID,
+  private loadApi(): void {
+    const mount = () => {
+      let host = document.getElementById('zoowood-yt-bgm');
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'zoowood-yt-bgm';
+        host.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;opacity:0;';
+        document.body.appendChild(host);
+      }
+      if (!window.YT?.Player) return;
+      this.player = new window.YT.Player(host, {
+        height: '1',
+        width: '1',
+        videoId: TET_VIDEO_ID,
         playerVars: {
           autoplay: 0,
           controls: 0,
           disablekb: 1,
           fs: 0,
           modestbranding: 1,
-          playsinline: 1,
           rel: 0,
-          start: TET_BGM_TRACKS[this.state.currentTrackIndex]?.startSeconds ?? 0,
+          start: this.getCurrentTrack().startSeconds,
         },
         events: {
           onReady: () => {
-            this.state.isReady = true;
-            this.player?.setVolume(this.state.volume);
-            this.startBoundaryCheck();
-            this.emit();
-            onReadyCallback?.();
+            this.ready = true;
+            this.applyVolume();
+            if (!this.muted) this.playCurrent();
+            this.startTrackWatcher();
           },
           onStateChange: (e) => {
-            // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
-            if (e.data === 1) {
-              this.state.isPlaying = true;
-              this.emit();
-            } else if (e.data === 2) {
-              this.state.isPlaying = false;
-              this.emit();
-            } else if (e.data === 0) {
-              this.shuffleNext();
-            }
-          },
-          onError: () => {
-            this.state.isPlaying = false;
+            if (e.data === 0) this.shuffleNext();
+            this.playing = e.data === 1;
             this.emit();
           },
         },
@@ -191,125 +146,136 @@ class TetBgmController {
     };
 
     if (window.YT?.Player) {
-      create();
+      mount();
       return;
     }
 
-    const prevReady = window.onYouTubeIframeAPIReady;
+    const prev = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
-      prevReady?.();
-      create();
+      if (typeof prev === 'function') prev();
+      mount();
     };
 
-    if (!this.loadingScript) {
-      this.loadingScript = true;
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      tag.async = true;
-      document.head.appendChild(tag);
+    if (!document.getElementById('zoowood-yt-script')) {
+      const s = document.createElement('script');
+      s.id = 'zoowood-yt-script';
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.async = true;
+      document.head.appendChild(s);
     }
   }
 
-  private startBoundaryCheck() {
-    if (this.boundaryTimer !== null) return;
-    // Lightweight 4s poll — never runs on render loop
-    this.boundaryTimer = window.setInterval(() => {
-      if (!this.player || !this.state.isPlaying || !this.state.enabled) return;
+  private startTrackWatcher(): void {
+    if (this.checkTimer !== null) window.clearInterval(this.checkTimer);
+    this.checkTimer = window.setInterval(() => {
+      if (!this.ready || !this.player || !this.playing || this.muted) return;
+      const next = TET_PLAYLIST[this.trackIndex + 1];
+      if (!next) return;
       try {
         const cur = this.player.getCurrentTime();
-        const idx = this.state.currentTrackIndex;
-        const nextTrack = TET_BGM_TRACKS[idx + 1];
-        const endSec = nextTrack ? nextTrack.startSeconds : 3260;
-        if (cur >= endSec - 1.5) {
+        if (cur >= next.startSeconds - 1) {
           this.shuffleNext();
         }
       } catch {
-        // ignore transient iframe state
+        // ignore
       }
-    }, 4000);
+    }, 1500);
   }
 
-  private playTrack(index: number) {
-    const safeIdx = ((index % TET_BGM_TRACKS.length) + TET_BGM_TRACKS.length) % TET_BGM_TRACKS.length;
-    this.state.currentTrackIndex = safeIdx;
-    const startSec = TET_BGM_TRACKS[safeIdx].startSeconds;
-    this.emit();
-
-    if (!this.player || !this.state.isReady) {
-      this.ensurePlayer(() => this.playTrack(safeIdx));
-      return;
-    }
+  private applyVolume(): void {
+    if (!this.player || !this.ready) return;
     try {
-      this.player.setVolume(this.state.volume);
-      this.player.seekTo(startSec, true);
+      const effective = this.muted ? 0 : Math.round(this.volume * (this.ducked ? 28 : 100));
+      if (this.muted) {
+        this.player.mute();
+      } else {
+        this.player.unMute();
+        this.player.setVolume(effective);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private playCurrent(): void {
+    if (!this.player || !this.ready) return;
+    try {
+      this.player.seekTo(this.getCurrentTrack().startSeconds, true);
       this.player.playVideo();
-      this.state.isPlaying = true;
+      this.playing = true;
+      this.applyVolume();
       this.emit();
     } catch {
       // ignore
     }
   }
 
-  toggleMute() {
-    this.state.userInteracted = true;
-    this.state.enabled = !this.state.enabled;
-    this.persist();
-
-    if (this.state.enabled) {
-      this.ensurePlayer(() => {
-        this.playTrack(this.state.currentTrackIndex);
-      });
-    } else {
+  toggleMute(): void {
+    this.unlockAndStart();
+    this.muted = !this.muted;
+    try {
+      localStorage.setItem(STORAGE_BGM_MUTE, this.muted ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    if (this.muted) {
       try {
         this.player?.pauseVideo();
       } catch {
         // ignore
       }
-      this.state.isPlaying = false;
+      this.playing = false;
+    } else if (this.ready) {
+      this.playCurrent();
     }
+    this.applyVolume();
     this.emit();
   }
 
-  shuffleNext() {
-    this.state.userInteracted = true;
-    const nextIdx = pickRandomOther(this.state.currentTrackIndex);
-    if (!this.state.enabled) {
-      this.state.enabled = true;
-      this.persist();
-    }
-    this.playTrack(nextIdx);
-  }
-
-  setVolume(vol0to100: number) {
-    const clamped = Math.max(0, Math.min(100, Math.round(vol0to100)));
-    this.state.volume = clamped;
-    this.persist();
+  setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
     try {
-      this.player?.setVolume(clamped);
+      localStorage.setItem(STORAGE_BGM_VOL, String(this.volume));
     } catch {
       // ignore
     }
+    this.applyVolume();
     this.emit();
   }
 
-  /** Temporarily lower BGM during Legendary capture or Victory celebration */
-  duck(durationMs = 3500) {
-    if (!this.player || !this.state.isPlaying || !this.state.enabled) return;
-    if (this.duckTimer !== null) window.clearTimeout(this.duckTimer);
-    try {
-      this.player.setVolume(Math.round(this.state.volume * 0.25));
-    } catch {
-      // ignore
+  shuffleNext(): void {
+    this.unlockAndStart();
+    let next = this.trackIndex;
+    if (TET_PLAYLIST.length > 1) {
+      while (next === this.trackIndex) {
+        next = Math.floor(Math.random() * TET_PLAYLIST.length);
+      }
     }
-    this.duckTimer = window.setTimeout(() => {
-      this.duckTimer = null;
+    this.trackIndex = next;
+    if (this.muted) {
+      this.muted = false;
       try {
-        this.player?.setVolume(this.state.volume);
+        localStorage.setItem(STORAGE_BGM_MUTE, '0');
       } catch {
         // ignore
       }
+    }
+    if (this.ready) {
+      this.playCurrent();
+    } else {
+      this.emit();
+    }
+  }
+
+  duck(durationMs = 2500): void {
+    this.ducked = true;
+    this.applyVolume();
+    if (this.duckTimer !== null) window.clearTimeout(this.duckTimer);
+    this.duckTimer = window.setTimeout(() => {
+      this.ducked = false;
+      this.applyVolume();
     }, durationMs);
   }
 }
 
-export const tetBgm = new TetBgmController();
+export const tetBgm = new TetBgmManager();

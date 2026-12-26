@@ -1,227 +1,167 @@
+import type { ApproachType } from '@zoowood/shared';
 import type { Server, Socket } from 'socket.io';
-import {
-  EMOTE_LIST,
-  type Approach,
-  type PlayerProfile,
-} from '@zoowood/shared';
 import type { RoomManager } from './RoomManager.js';
 
-const validEmoteKeys = new Set(EMOTE_LIST.map((e) => e.key));
+type AckFn = (res: { ok: boolean; error?: string; roomId?: string }) => void;
 
-function ack(cb: unknown, res: unknown) {
-  if (typeof cb === 'function') {
-    (cb as (r: unknown) => void)(res);
-  }
+function reply(ack: unknown, payload: { ok: boolean; error?: string; roomId?: string }): void {
+  if (typeof ack === 'function') (ack as AckFn)(payload);
 }
 
-export function registerSocketHandlers(io: Server, roomManager: RoomManager) {
+export function registerSocketHandlers(io: Server, rooms: RoomManager): void {
   io.on('connection', (socket: Socket) => {
-    let lastEmoteAt = 0;
+    const leaveCurrentRoom = () => {
+      const oldRoom = socket.data.roomId as string | undefined;
+      if (oldRoom) {
+        socket.leave(oldRoom);
+        rooms.handleDisconnect(socket.id, oldRoom);
+        socket.data.roomId = undefined;
+      }
+    };
 
     socket.on(
       'room:create',
-      (payload: { profile: PlayerProfile; sessionToken?: string }, cb?: (res: unknown) => void) => {
-        const { room, player } = roomManager.createRoom(
-          socket.id,
-          payload?.profile ?? { name: 'Người chơi 1', colorId: 'coral', avatar: 'animal-tiger' },
-          payload?.sessionToken
-        );
-        socket.join(room.id);
-        roomManager.broadcastState(room);
-        ack(cb, {
-          ok: true,
-          roomId: room.id,
-          playerId: player.id,
-          sessionToken: player.sessionToken,
-          state: room.engine.getStateForPlayer(player.id),
-        });
-      }
+      (payload: { sessionId: string; name?: string; avatarId?: string }, ack?: AckFn) => {
+        if (!payload?.sessionId) return reply(ack, { ok: false, error: 'Thiếu sessionId.' });
+        leaveCurrentRoom();
+        const room = rooms.createRoom();
+        socket.data.sessionId = payload.sessionId;
+        socket.data.roomId = room.roomId;
+        socket.join(room.roomId);
+        const res = room.join(payload.sessionId, socket.id, payload.name, payload.avatarId);
+        reply(ack, res.ok ? { ok: true, roomId: room.roomId } : res);
+      },
     );
 
     socket.on(
       'room:join',
-      (
-        payload: { roomId: string; profile: PlayerProfile; sessionToken?: string },
-        cb?: (res: unknown) => void
-      ) => {
-        const res = roomManager.joinRoom(
-          socket.id,
-          payload?.roomId ?? '',
-          payload?.profile ?? { name: 'Người chơi 2', colorId: 'ocean', avatar: 'animal-fox' },
-          payload?.sessionToken
-        );
-        if (!res.ok) {
-          ack(cb, res);
-          return;
+      (payload: { roomId: string; sessionId: string; name?: string; avatarId?: string }, ack?: AckFn) => {
+        if (!payload?.roomId || !payload?.sessionId) {
+          return reply(ack, { ok: false, error: 'Thiếu mã phòng hoặc sessionId.' });
         }
-        socket.join(res.room.id);
-        ack(cb, {
-          ok: true,
-          roomId: res.room.id,
-          playerId: res.player.id,
-          sessionToken: res.player.sessionToken,
-          reconnected: res.reconnected,
-          state: res.room.engine.getStateForPlayer(res.player.id),
-        });
-      }
+        const room = rooms.getRoom(payload.roomId);
+        if (!room) return reply(ack, { ok: false, error: 'Phòng không tồn tại hoặc đã hết hạn.' });
+        leaveCurrentRoom();
+        socket.data.sessionId = payload.sessionId;
+        socket.data.roomId = room.roomId;
+        socket.join(room.roomId);
+        const res = room.join(payload.sessionId, socket.id, payload.name, payload.avatarId);
+        if (!res.ok) {
+          socket.leave(room.roomId);
+          socket.data.roomId = undefined;
+          return reply(ack, res);
+        }
+        reply(ack, { ok: true, roomId: room.roomId });
+      },
     );
 
-    socket.on(
-      'room:updateProfile',
-      (payload: Partial<PlayerProfile>, cb?: (res: unknown) => void) => {
-        const res = roomManager.updateProfile(socket.id, payload ?? {});
-        ack(cb, res);
-      }
-    );
+    const getContext = () => {
+      const roomId = socket.data.roomId as string | undefined;
+      const sessionId = socket.data.sessionId as string | undefined;
+      if (!roomId || !sessionId) return null;
+      const room = rooms.getRoom(roomId);
+      if (!room) return null;
+      return { room, sessionId };
+    };
 
-    socket.on('room:toggleReady', (cb?: (res: unknown) => void) => {
-      const res = roomManager.toggleReady(socket.id);
-      ack(cb, res);
+    socket.on('room:profile', (payload: { name?: string; avatarId?: string }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.updateProfile(ctx.sessionId, payload?.name, payload?.avatarId));
     });
 
-    socket.on('room:start', (cb?: (res: unknown) => void) => {
-      const res = roomManager.startGame(socket.id);
-      ack(cb, res);
+    socket.on('room:ready', (payload: { ready: boolean }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.setReady(ctx.sessionId, Boolean(payload?.ready)));
     });
 
-    socket.on('room:rematch', (cb?: (res: unknown) => void) => {
-      const res = roomManager.rematch(socket.id);
-      ack(cb, res);
+    socket.on('room:start', (_payload: unknown, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.startGame(ctx.sessionId));
     });
 
-    socket.on(
-      'game:reload',
-      (payload: { discardCardId?: string } | undefined, cb?: (res: unknown) => void) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        roomManager.touch(bound.room);
-        const res = bound.room.engine.reload(bound.player.id, payload?.discardCardId);
-        ack(cb, res);
-      }
-    );
+    socket.on('game:draw', (payload: { discardCardId?: string } | undefined, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.drawAction(ctx.sessionId, payload?.discardCardId));
+    });
 
     socket.on(
       'game:capture',
       (
-        payload: { cardIds: string[]; targetSlotIndex: number; approach?: Approach },
-        cb?: (res: unknown) => void
+        payload: { slotIndex: number; approach: ApproachType; cardIds: string[] },
+        ack?: AckFn,
       ) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        roomManager.touch(bound.room);
-        const res = bound.room.engine.capture(
-          bound.player.id,
-          payload?.cardIds ?? [],
-          payload?.targetSlotIndex ?? -1,
-          payload?.approach
+        const ctx = getContext();
+        if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+        reply(
+          ack,
+          ctx.room.attemptCapture(
+            ctx.sessionId,
+            Number(payload?.slotIndex),
+            payload?.approach,
+            Array.isArray(payload?.cardIds) ? payload.cardIds : [],
+          ),
         );
-        ack(cb, res);
-      }
-    );
-
-    socket.on('game:useWatermelon', (cb?: (res: unknown) => void) => {
-      const bound = roomManager.getBinding(socket.id);
-      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-      roomManager.touch(bound.room);
-      const res = bound.room.engine.useWatermelon(bound.player.id);
-      ack(cb, res);
-    });
-
-    socket.on(
-      'game:usePumpkin',
-      (payload: { diceIndices: number[] }, cb?: (res: unknown) => void) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        roomManager.touch(bound.room);
-        const res = bound.room.engine.usePumpkin(bound.player.id, payload?.diceIndices ?? []);
-        ack(cb, res);
-      }
-    );
-
-    socket.on('game:useNectar', (cb?: (res: unknown) => void) => {
-      const bound = roomManager.getBinding(socket.id);
-      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-      roomManager.touch(bound.room);
-      const res = bound.room.engine.useNectar(bound.player.id);
-      ack(cb, res);
-    });
-
-    socket.on('game:useCanoe', (cb?: (res: unknown) => void) => {
-      const bound = roomManager.getBinding(socket.id);
-      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-      roomManager.touch(bound.room);
-      const res = bound.room.engine.useCanoe(bound.player.id);
-      ack(cb, res);
-    });
-
-    socket.on('game:confirmCapture', (cb?: (res: unknown) => void) => {
-      const bound = roomManager.getBinding(socket.id);
-      if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-      roomManager.touch(bound.room);
-      const res = bound.room.engine.confirmCapture(bound.player.id);
-      ack(cb, res);
-    });
-
-    socket.on(
-      'game:failDiscard',
-      (payload: { cardId: string }, cb?: (res: unknown) => void) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        roomManager.touch(bound.room);
-        const res = bound.room.engine.failDiscard(bound.player.id, payload?.cardId ?? '');
-        ack(cb, res);
-      }
+      },
     );
 
     socket.on(
-      'game:eventChoice',
-      (payload: { cardId: string }, cb?: (res: unknown) => void) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        roomManager.touch(bound.room);
-        const res = bound.room.engine.submitEventChoice(bound.player.id, payload?.cardId ?? '');
-        ack(cb, res);
-      }
+      'game:roll_gear',
+      (payload: { action: 'reroll' | 'boost' | 'confirm'; diceIndices?: number[] }, ack?: AckFn) => {
+        const ctx = getContext();
+        if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+        reply(ack, ctx.room.resolveRollGear(ctx.sessionId, payload?.action, payload?.diceIndices));
+      },
     );
 
     socket.on(
-      'chat:send',
-      (payload: { text: string }, cb?: (res: unknown) => void) => {
-        const bound = roomManager.getBinding(socket.id);
-        if (!bound) return ack(cb, { ok: false, error: 'Chưa vào phòng.' });
-        const clean = (payload?.text ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
-        if (!clean) return ack(cb, { ok: false });
-        roomManager.touch(bound.room);
-        bound.room.engine.addLog({
-          kind: 'chat',
-          senderId: bound.player.id,
-          senderName: bound.player.name,
-          senderColorId: bound.player.colorId,
-          text: clean,
-        });
-        roomManager.broadcastState(bound.room);
-        ack(cb, { ok: true });
-      }
+      'game:fail_choice',
+      (payload: { useRescue: boolean; discardCardId?: string }, ack?: AckFn) => {
+        const ctx = getContext();
+        if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+        reply(
+          ack,
+          ctx.room.resolveFailChoice(ctx.sessionId, Boolean(payload?.useRescue), payload?.discardCardId),
+        );
+      },
     );
 
-    socket.on('emote:send', (payload: { emoteKey: string }) => {
-      const bound = roomManager.getBinding(socket.id);
-      if (!bound) return;
-      const now = Date.now();
-      if (now - lastEmoteAt < 800) return;
-      const key = payload?.emoteKey ?? '';
-      if (!validEmoteKeys.has(key)) return;
-      lastEmoteAt = now;
-      io.to(bound.room.id).emit('emote:broadcast', {
-        id: `em_${now}_${bound.player.id}`,
-        playerId: bound.player.id,
-        emoteKey: key,
-        ts: now,
-      });
+    socket.on('game:free_gear', (payload: { gearCardId: string }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.useFreeGear(ctx.sessionId, payload?.gearCardId));
+    });
+
+    socket.on('game:event_choice', (payload: { cardId: string }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.resolveEventChoice(ctx.sessionId, payload?.cardId));
+    });
+
+    socket.on('game:emote', (payload: { emoteId: string }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.sendEmote(ctx.sessionId, payload?.emoteId));
+    });
+
+    socket.on('game:chat', (payload: { text: string }, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.sendChat(ctx.sessionId, String(payload?.text ?? '')));
+    });
+
+    socket.on('game:rematch', (_payload: unknown, ack?: AckFn) => {
+      const ctx = getContext();
+      if (!ctx) return reply(ack, { ok: false, error: 'Chưa vào phòng.' });
+      reply(ack, ctx.room.rematch(ctx.sessionId));
     });
 
     socket.on('disconnect', () => {
-      roomManager.leaveCurrentRoom(socket.id);
+      const roomId = socket.data.roomId as string | undefined;
+      rooms.handleDisconnect(socket.id, roomId);
     });
   });
 }

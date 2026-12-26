@@ -1,177 +1,191 @@
-const AUDIO_FILES: Record<string, string> = {
-  cardSlide1: 'cardSlide1.ogg',
-  cardSlide2: 'cardSlide2.ogg',
-  cardSlide3: 'cardSlide3.ogg',
-  cardPlace1: 'cardPlace1.ogg',
-  cardPlace2: 'cardPlace2.ogg',
-  cardPlace3: 'cardPlace3.ogg',
-  dieShuffle1: 'dieShuffle1.ogg',
-  dieThrow1: 'dieThrow1.ogg',
-  dieThrow2: 'dieThrow2.ogg',
-  chipsCollide1: 'chipsCollide1.ogg',
-  click1: 'click1.ogg',
-  rollover1: 'rollover1.ogg',
-  select_004: 'select_004.ogg',
-  confirmation_002: 'confirmation_002.ogg',
-  error_004: 'error_004.ogg',
-  maximize_006: 'maximize_006.ogg',
-  minimize_004: 'minimize_004.ogg',
-  question_002: 'question_002.ogg',
-  bookFlip1: 'bookFlip1.ogg',
-  bookFlip2: 'bookFlip2.ogg',
-  handleCoins: 'handleCoins.ogg',
-  impactBell_heavy_001: 'impactBell_heavy_001.ogg',
-  ready: 'ready.ogg',
-  go: 'go.ogg',
-  power_up: 'power_up.ogg',
-  level_up: 'level_up.ogg',
-  hurry_up: 'hurry_up.ogg',
-  you_win: 'you_win.ogg',
-  you_lose: 'you_lose.ogg',
-  its_a_tie: 'its_a_tie.ogg',
-};
+import { tetBgm } from './tetBgm';
 
-export type SoundKey = keyof typeof AUDIO_FILES;
+const STORAGE_SFX_VOL = 'zoowood_sfx_vol';
+const STORAGE_SFX_MUTE = 'zoowood_sfx_mute';
 
-const POOL_SIZE = 3;
-const THROTTLE_MS = 50;
+const SFX_FILES = {
+  click: '/assets/audio/click1.ogg',
+  hover: '/assets/audio/rollover1.ogg',
+  select: '/assets/audio/select_004.ogg',
+  confirm: '/assets/audio/confirmation_002.ogg',
+  error: '/assets/audio/error_004.ogg',
+  open: '/assets/audio/maximize_006.ogg',
+  close: '/assets/audio/minimize_004.ogg',
+  question: '/assets/audio/question_002.ogg',
+  tick: '/assets/audio/tick_002.ogg',
+  cardSlide1: '/assets/audio/cardSlide1.ogg',
+  cardSlide2: '/assets/audio/cardSlide2.ogg',
+  cardSlide3: '/assets/audio/cardSlide3.ogg',
+  cardPlace1: '/assets/audio/cardPlace1.ogg',
+  cardPlace2: '/assets/audio/cardPlace2.ogg',
+  cardPlace3: '/assets/audio/cardPlace3.ogg',
+  dieShuffle: '/assets/audio/dieShuffle1.ogg',
+  dieThrow1: '/assets/audio/dieThrow1.ogg',
+  dieThrow2: '/assets/audio/dieThrow2.ogg',
+  chips: '/assets/audio/chipsCollide1.ogg',
+  bookFlip1: '/assets/audio/bookFlip1.ogg',
+  bookFlip2: '/assets/audio/bookFlip2.ogg',
+  coins: '/assets/audio/handleCoins.ogg',
+  bell: '/assets/audio/impactBell_heavy_001.ogg',
+  magic1: '/assets/audio/forceField_000.ogg',
+  magic2: '/assets/audio/forceField_002.ogg',
+  laser: '/assets/audio/laserRetro_001.ogg',
+  portal: '/assets/audio/doorOpen_000.ogg',
+  voReady: '/assets/audio/ready.ogg',
+  voGo: '/assets/audio/go.ogg',
+  voPowerUp: '/assets/audio/power_up.ogg',
+  voLevelUp: '/assets/audio/level_up.ogg',
+  voHurry: '/assets/audio/hurry_up.ogg',
+  voCorrect: '/assets/audio/correct.ogg',
+  voWrong: '/assets/audio/wrong.ogg',
+  voCongrats: '/assets/audio/congratulations.ogg',
+  voWin: '/assets/audio/you_win.ogg',
+  voLose: '/assets/audio/you_lose.ogg',
+  voTie: '/assets/audio/its_a_tie.ogg',
+} as const;
+
+export type SfxKey = keyof typeof SFX_FILES;
 
 class AudioManager {
-  private pools = new Map<string, HTMLAudioElement[]>();
-  private poolIdx = new Map<string, number>();
-  private lastPlayed = new Map<string, number>();
-  private canPlayOgg: boolean;
-  private webAudioCtx: AudioContext | null = null;
-  private enabled = true;
+  private pools: Map<string, HTMLAudioElement[]> = new Map();
+  private lastPlayed: Map<string, number> = new Map();
+  private audioCtx: AudioContext | null = null;
   private volume = 0.7;
+  private muted = false;
 
   constructor() {
-    if (typeof document !== 'undefined') {
-      const test = document.createElement('audio');
-      this.canPlayOgg = Boolean(test.canPlayType && test.canPlayType('audio/ogg; codecs="vorbis"'));
-    } else {
-      this.canPlayOgg = false;
-    }
-
     try {
-      const savedEnabled = localStorage.getItem('zoowood_sfx_enabled');
-      const savedVol = localStorage.getItem('zoowood_sfx_vol');
-      if (savedEnabled !== null) this.enabled = savedEnabled === '1';
-      if (savedVol !== null) this.volume = Math.max(0, Math.min(1, Number(savedVol) / 100));
+      const v = localStorage.getItem(STORAGE_SFX_VOL);
+      if (v !== null) this.volume = Math.max(0, Math.min(1, Number(v)));
+      this.muted = localStorage.getItem(STORAGE_SFX_MUTE) === '1';
     } catch {
       // ignore storage errors
     }
   }
 
-  private ensurePool(key: string): HTMLAudioElement[] {
-    let pool = this.pools.get(key);
-    if (!pool) {
-      const file = AUDIO_FILES[key];
-      pool = [];
-      for (let i = 0; i < POOL_SIZE; i++) {
-        const el = new Audio(`/assets/audio/${file}`);
-        el.preload = 'none';
-        pool.push(el);
-      }
-      this.pools.set(key, pool);
-      this.poolIdx.set(key, 0);
-    }
-    return pool;
+  getVolume(): number {
+    return this.volume;
   }
 
-  setConfig(enabled: boolean, volume0to100: number) {
-    this.enabled = enabled;
-    this.volume = Math.max(0, Math.min(1, volume0to100 / 100));
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
     try {
-      localStorage.setItem('zoowood_sfx_enabled', enabled ? '1' : '0');
-      localStorage.setItem('zoowood_sfx_vol', String(Math.round(this.volume * 100)));
+      localStorage.setItem(STORAGE_SFX_VOL, String(this.volume));
     } catch {
       // ignore
     }
   }
 
-  play(key: string) {
-    if (!this.enabled || this.volume <= 0.01) return;
-    if (!(key in AUDIO_FILES)) return;
-
-    const now = performance.now();
-    const prev = this.lastPlayed.get(key) ?? 0;
-    if (now - prev < THROTTLE_MS) return;
-    this.lastPlayed.set(key, now);
-
-    if (!this.canPlayOgg) {
-      this.playFallbackTone(key);
-      return;
-    }
-
+  setMuted(m: boolean): void {
+    this.muted = m;
     try {
-      const pool = this.ensurePool(key);
-      const idx = this.poolIdx.get(key) ?? 0;
-      const el = pool[idx];
-      this.poolIdx.set(key, (idx + 1) % pool.length);
-      el.volume = this.volume;
-      el.currentTime = 0;
-      const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => this.playFallbackTone(key));
-      }
+      localStorage.setItem(STORAGE_SFX_MUTE, m ? '1' : '0');
     } catch {
-      this.playFallbackTone(key);
+      // ignore
     }
   }
 
-  playRandomCardSlide() {
-    const n = 1 + Math.floor(Math.random() * 3);
-    this.play(`cardSlide${n}`);
+  toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
   }
 
-  playRandomCardPlace() {
-    const n = 1 + Math.floor(Math.random() * 3);
-    this.play(`cardPlace${n}`);
+  private getOrCreatePool(src: string): HTMLAudioElement[] {
+    let pool = this.pools.get(src);
+    if (!pool) {
+      pool = [];
+      for (let i = 0; i < 3; i++) {
+        const el = new Audio(src);
+        el.preload = 'auto';
+        pool.push(el);
+      }
+      this.pools.set(src, pool);
+    }
+    return pool;
   }
 
-  /** Lightweight WebAudio fallback for Safari or blocked OGG playback */
-  private playFallbackTone(key: string) {
+  private playFallbackTone(freq = 520, duration = 0.08): void {
     try {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
-      if (!this.webAudioCtx) this.webAudioCtx = new Ctx();
-      const ctx = this.webAudioCtx;
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => undefined);
-      }
-
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      if (!this.audioCtx) this.audioCtx = new Ctx();
+      if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      gain.gain.value = this.volume * 0.14;
       osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      let freq = 440;
-      let dur = 0.08;
-      let type: OscillatorType = 'triangle';
-
-      if (key.includes('error')) {
-        freq = 190; dur = 0.16; type = 'sawtooth';
-      } else if (key.includes('win') || key.includes('level') || key.includes('Bell')) {
-        freq = 660; dur = 0.24; type = 'sine';
-      } else if (key.includes('power') || key.includes('confirm') || key.includes('Coins')) {
-        freq = 560; dur = 0.14; type = 'triangle';
-      } else if (key.includes('die')) {
-        freq = 320; dur = 0.07; type = 'square';
-      } else if (key.includes('select') || key.includes('click')) {
-        freq = 520; dur = 0.05; type = 'sine';
-      }
-
-      const t0 = ctx.currentTime;
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, t0);
-      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t0 + dur * 0.5);
-      gain.gain.setValueAtTime(this.volume * 0.12, t0);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      osc.start(t0);
-      osc.stop(t0 + dur + 0.01);
+      gain.connect(this.audioCtx.destination);
+      osc.start();
+      gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + duration);
+      osc.stop(this.audioCtx.currentTime + duration);
     } catch {
-      // ignore WebAudio failures
+      // ignore
+    }
+  }
+
+  play(key: SfxKey, volumeScale = 1): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const now = performance.now();
+    const prev = this.lastPlayed.get(key) ?? 0;
+    if (now - prev < 50) return; // 50ms throttle
+    this.lastPlayed.set(key, now);
+
+    const src = SFX_FILES[key];
+    try {
+      const pool = this.getOrCreatePool(src);
+      const free = pool.find((a) => a.paused || a.ended) ?? pool[0];
+      free.currentTime = 0;
+      free.volume = Math.max(0, Math.min(1, this.volume * volumeScale));
+      const p = free.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          this.playFallbackTone(key.startsWith('vo') ? 660 : 480, 0.07);
+        });
+      }
+    } catch {
+      this.playFallbackTone(480, 0.07);
+    }
+  }
+
+  playRandomCardSlide(): void {
+    const pick: SfxKey[] = ['cardSlide1', 'cardSlide2', 'cardSlide3'];
+    this.play(pick[Math.floor(Math.random() * pick.length)], 0.75);
+  }
+
+  playRandomCardPlace(): void {
+    const pick: SfxKey[] = ['cardPlace1', 'cardPlace2', 'cardPlace3'];
+    this.play(pick[Math.floor(Math.random() * pick.length)], 0.8);
+  }
+
+  playDiceRoll(): void {
+    this.play('dieShuffle', 0.75);
+    window.setTimeout(() => {
+      this.play(Math.random() < 0.5 ? 'dieThrow1' : 'dieThrow2', 0.9);
+    }, 120);
+  }
+
+  playLegendaryCapture(): void {
+    tetBgm.duck(3200);
+    this.play('bell', 0.95);
+    this.play('magic2', 0.8);
+    window.setTimeout(() => this.play('voLevelUp', 0.95), 260);
+  }
+
+  playVictory(outcome: 'win' | 'lose' | 'tie'): void {
+    tetBgm.duck(4500);
+    if (outcome === 'win') {
+      this.play('voWin', 0.95);
+      window.setTimeout(() => this.play('voCongrats', 0.9), 1100);
+    } else if (outcome === 'lose') {
+      this.play('voLose', 0.95);
+    } else {
+      this.play('voTie', 0.95);
     }
   }
 }

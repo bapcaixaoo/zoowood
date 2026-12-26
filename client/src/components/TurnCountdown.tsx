@@ -1,47 +1,42 @@
 import { useEffect, useState } from 'react';
-import { Clock, Pause } from 'lucide-react';
+import { Timer } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 
 export function TurnCountdown() {
-  const turnDeadline = useGameStore((s) => s.gameState?.turnDeadline ?? null);
-  const pausedRemainingMs = useGameStore((s) => s.gameState?.pausedRemainingMs ?? null);
-  const [secLeft, setSecLeft] = useState<number | null>(null);
+  const turnDeadline = useGameStore((s) => s.snapshot?.turnDeadline ?? null);
+  const pausedRemainingMs = useGameStore((s) => s.snapshot?.pausedRemainingMs ?? null);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (pausedRemainingMs !== null) {
-      setSecLeft(Math.ceil(pausedRemainingMs / 1000));
-      return;
-    }
-    if (turnDeadline === null) {
-      setSecLeft(null);
-      return;
-    }
-    const update = () => {
-      const ms = Math.max(0, turnDeadline - Date.now());
-      setSecLeft(Math.ceil(ms / 1000));
-    };
-    update();
-    const id = window.setInterval(update, 250);
+    if (turnDeadline === null) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [turnDeadline, pausedRemainingMs]);
+  }, [turnDeadline]);
 
-  if (secLeft === null) return null;
-  const isPaused = pausedRemainingMs !== null;
-  const urgent = !isPaused && secLeft <= 10;
+  const remainMs =
+    pausedRemainingMs !== null
+      ? pausedRemainingMs
+      : turnDeadline !== null
+        ? Math.max(0, turnDeadline - now)
+        : null;
+
+  if (remainMs === null) return null;
+  const secs = Math.ceil(remainMs / 1000);
+  const urgent = secs <= 10 && pausedRemainingMs === null;
 
   return (
     <div
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-extrabold tabular-nums transition-colors ${
-        isPaused
-          ? 'border-amber-300 bg-amber-50 text-amber-800'
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-extrabold tabular-nums border ${
+        pausedRemainingMs !== null
+          ? 'bg-amber-100 text-amber-800 border-amber-300'
           : urgent
-          ? 'border-red-400 bg-red-100 text-red-700 animate-zw-pulse'
-          : 'border-wood-300 bg-white text-wood-800'
+            ? 'bg-rose-500 text-white border-rose-600 animate-pulse'
+            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
       }`}
-      title={isPaused ? 'Đồng hồ tạm dừng khi đang diễn hoạt' : 'Thời gian lượt còn lại'}
     >
-      {isPaused ? <Pause className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-      <span>{secLeft}s</span>
+      <Timer className="w-3.5 h-3.5" />
+      <span>{pausedRemainingMs !== null ? `${secs}s (chờ)` : `${secs}s`}</span>
     </div>
   );
 }

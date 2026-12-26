@@ -1,68 +1,45 @@
-import type { CaptureOdds } from './types.js';
+import { DICE_FACES, MAX_DICE } from './rules.js';
 
-export const DICE_FACES = [1, 2, 2, 3, 3, 4] as const;
-export const MAX_DICE = 6;
-export const DICE_SIDES = DICE_FACES.length; // 6
-
-/**
- * Exact DP table: DICE_SUM_COUNTS[k][sum] = number of outcomes out of 6^k
- * where the sum of k dice from {1, 2, 2, 3, 3, 4} equals `sum`.
- */
-export const DICE_SUM_COUNTS: number[][] = (() => {
-  const table: number[][] = [];
-  table[0] = [1];
-  for (let k = 1; k <= MAX_DICE; k++) {
-    const prev = table[k - 1];
-    const curr = new Array<number>(k * 4 + 1).fill(0);
+// Exact DP distribution table for dice with faces [1, 2, 2, 3, 3, 4]
+const DICE_SUM_COUNTS: number[][] = (() => {
+  const table: number[][] = [[1]];
+  for (let d = 1; d <= MAX_DICE; d++) {
+    const prev = table[d - 1];
+    const maxSum = d * 4;
+    const curr = new Array<number>(maxSum + 1).fill(0);
     for (let s = 0; s < prev.length; s++) {
       if (prev[s] === 0) continue;
       for (const face of DICE_FACES) {
         curr[s + face] += prev[s];
       }
     }
-    table[k] = curr;
+    table.push(curr);
   }
   return table;
 })();
 
-export function calculateCaptureOdds(
-  diceCount: number,
-  threshold: number,
-  bonus = 0
-): CaptureOdds {
-  const n = Math.max(0, Math.min(MAX_DICE, Math.floor(diceCount)));
-  if (n === 0) {
-    const ok = bonus >= threshold;
-    return {
-      probability: ok ? 1 : 0,
-      percent: ok ? 100 : 0,
-      minTotal: bonus,
-      maxTotal: bonus,
-      expectedTotal: bonus,
-      guaranteed: ok,
-      impossible: !ok,
-    };
+/**
+ * Exact probability (0..100, rounded to 1 decimal place) that rolling
+ * `numDice` dice ([1,2,2,3,3,4]) plus `bonus` meets or exceeds `threshold`.
+ */
+export function calcWinProbability(numDice: number, bonus: number, threshold: number): number {
+  const d = Math.max(0, Math.min(MAX_DICE, Math.floor(numDice)));
+  if (d === 0) return bonus >= threshold ? 100 : 0;
+
+  const needed = threshold - bonus;
+  if (needed <= d) return 100;
+  if (needed > d * 4) return 0;
+
+  const dist = DICE_SUM_COUNTS[d];
+  let wins = 0;
+  let total = 0;
+  for (let s = d; s < dist.length; s++) {
+    total += dist[s];
+    if (s >= needed) wins += dist[s];
   }
+  return total === 0 ? 0 : Math.round((wins / total) * 1000) / 10;
+}
 
-  const counts = DICE_SUM_COUNTS[n];
-  const totalOutcomes = Math.pow(DICE_SIDES, n);
-  const neededFromDice = threshold - bonus;
-
-  let winning = 0;
-  for (let s = Math.max(n, neededFromDice); s < counts.length; s++) {
-    winning += counts[s] ?? 0;
-  }
-
-  const probability = winning / totalOutcomes;
-  const percent = Math.round(probability * 1000) / 10;
-
-  return {
-    probability,
-    percent,
-    minTotal: n * 1 + bonus,
-    maxTotal: n * 4 + bonus,
-    expectedTotal: Math.round((n * 2.5 + bonus) * 10) / 10,
-    guaranteed: winning === totalOutcomes,
-    impossible: winning === 0,
-  };
+export function calcWinProbabilityInt(numDice: number, bonus: number, threshold: number): number {
+  return Math.round(calcWinProbability(numDice, bonus, threshold));
 }

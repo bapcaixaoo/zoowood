@@ -1,200 +1,150 @@
-import { calculateCaptureOdds } from './probability.js';
+import { ZOO_CARD_MAP } from './cards.js';
 import type {
-  Approach,
-  CaptureOdds,
+  ApproachType,
   CareCard,
+  CardSuit,
+  GameOverSummary,
+  PlayerPublicState,
   PlayerScoreBreakdown,
-  ScoreSummary,
-  ZooCardDef,
 } from './types.js';
 
-export function isNormalCard(
-  card: CareCard
-): card is Extract<CareCard, { kind: 'normal' }> {
-  return card.kind === 'normal';
-}
+export const DICE_FACES = [1, 2, 2, 3, 3, 4] as const;
+export const MAX_DICE = 6;
+export const DEFAULT_HAND_LIMIT = 9;
+export const EXPLORER_HAND_LIMIT = 11;
 
-export function getValidApproaches(cards: CareCard[]): Approach[] {
-  if (cards.length < 1 || cards.length > 6) return [];
-  const normal = cards.filter(isNormalCard);
-  if (normal.length !== cards.length) return [];
+export const CARD_SUITS: CardSuit[] = ['red', 'blue', 'green', 'orange', 'purple'];
 
-  if (normal.length === 1) {
-    return ['feed', 'play', 'train'];
+export const APPROACH_LABELS: Record<ApproachType, string> = {
+  feed: 'Cho Ăn',
+  play: 'Chơi Đùa',
+  train: 'Huấn Luyện',
+};
+
+export const APPROACH_RULE_HINTS: Record<ApproachType, string> = {
+  feed: 'Sảnh số liên tiếp',
+  play: 'Bộ cùng số',
+  train: 'Đồng chất cùng màu',
+};
+
+export function validateApproach(cards: CareCard[], approach: ApproachType): boolean {
+  if (cards.length < 1 || cards.length > MAX_DICE) return false;
+  const nums: Array<{ suit: CardSuit; value: number }> = [];
+  for (const c of cards) {
+    if (c.kind !== 'number') return false;
+    nums.push({ suit: c.suit, value: c.value });
   }
+  if (nums.length === 1) return true;
 
-  const approaches: Approach[] = [];
-
-  // Feed (Cho Ăn - Sảnh / Straight): strictly consecutive values, any colors
-  const sortedVals = normal.map((c) => c.value).sort((a, b) => a - b);
-  let isStraight = true;
-  for (let i = 1; i < sortedVals.length; i++) {
-    if (sortedVals[i] !== sortedVals[i - 1] + 1) {
-      isStraight = false;
-      break;
+  if (approach === 'feed') {
+    const sorted = nums.map((n) => n.value).sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i] !== sorted[i - 1] + 1) return false;
     }
-  }
-  if (isStraight) approaches.push('feed');
-
-  // Play (Chơi Đùa - Bộ cùng số / Set): all same value
-  const firstVal = normal[0].value;
-  if (normal.every((c) => c.value === firstVal)) {
-    approaches.push('play');
+    return true;
   }
 
-  // Train (Huấn Luyện - Đồng chất / Flush): all same color
-  const firstColor = normal[0].color;
-  if (normal.every((c) => c.color === firstColor)) {
-    approaches.push('train');
+  if (approach === 'play') {
+    const first = nums[0].value;
+    return nums.every((n) => n.value === first);
   }
 
-  return approaches;
+  if (approach === 'train') {
+    const first = nums[0].suit;
+    return nums.every((n) => n.suit === first);
+  }
+
+  return false;
 }
 
-export function getHandLimit(gears: ZooCardDef[]): number {
-  return gears.some((g) => g.gearEffect === 'hand_limit_11') ? 11 : 9;
+export function getValidApproaches(cards: CareCard[]): ApproachType[] {
+  const list: ApproachType[] = [];
+  if (validateApproach(cards, 'feed')) list.push('feed');
+  if (validateApproach(cards, 'play')) list.push('play');
+  if (validateApproach(cards, 'train')) list.push('train');
+  return list;
 }
 
-export function hasEventImmunity(gears: ZooCardDef[]): boolean {
-  return gears.some((g) => g.gearEffect === 'event_immune');
-}
-
-export function getPermanentBonus(gears: ZooCardDef[], approach: Approach): number {
+export function getPermanentBonus(permanentGearIds: string[], approach: ApproachType): number {
   let bonus = 0;
-  for (const g of gears) {
-    if (g.gearEffect === 'all_plus1') bonus += 1;
-    if (approach === 'feed' && g.gearEffect === 'feed_plus2') bonus += 2;
-    if (approach === 'play' && g.gearEffect === 'play_plus2') bonus += 2;
-    if (approach === 'train' && g.gearEffect === 'train_plus2') bonus += 2;
+  for (const id of permanentGearIds) {
+    const def = ZOO_CARD_MAP[id];
+    if (!def?.gearEffect) continue;
+    if (def.gearEffect === 'all_plus1') bonus += 1;
+    if (def.gearEffect === 'feed_plus2' && approach === 'feed') bonus += 2;
+    if (def.gearEffect === 'play_plus2' && approach === 'play') bonus += 2;
+    if (def.gearEffect === 'train_plus2' && approach === 'train') bonus += 2;
   }
   return bonus;
 }
 
-export function getBestApproach(
-  cards: CareCard[],
-  target: ZooCardDef,
-  gears: ZooCardDef[],
-  override?: Approach
-): {
-  approach: Approach;
-  threshold: number;
-  bonus: number;
-  odds: CaptureOdds;
-  validApproaches: Approach[];
-} | null {
-  if (!target.thresholds) return null;
-  const validApproaches = getValidApproaches(cards);
-  if (validApproaches.length === 0) return null;
-
-  if (override && validApproaches.includes(override)) {
-    const threshold = target.thresholds[override];
-    const bonus = getPermanentBonus(gears, override);
-    const odds = calculateCaptureOdds(cards.length, threshold, bonus);
-    return { approach: override, threshold, bonus, odds, validApproaches };
-  }
-
-  let best: {
-    approach: Approach;
-    threshold: number;
-    bonus: number;
-    odds: CaptureOdds;
-  } | null = null;
-
-  for (const approach of validApproaches) {
-    const threshold = target.thresholds[approach];
-    const bonus = getPermanentBonus(gears, approach);
-    const odds = calculateCaptureOdds(cards.length, threshold, bonus);
-    if (
-      !best ||
-      odds.probability > best.odds.probability + 1e-9 ||
-      (Math.abs(odds.probability - best.odds.probability) <= 1e-9 &&
-        threshold - bonus < best.threshold - best.bonus)
-    ) {
-      best = { approach, threshold, bonus, odds };
-    }
-  }
-
-  return best ? { ...best, validApproaches } : null;
+export function getHandLimit(permanentGearIds: string[]): number {
+  const hasTent = permanentGearIds.some((id) => ZOO_CARD_MAP[id]?.gearEffect === 'hand_limit_11');
+  return hasTent ? EXPLORER_HAND_LIMIT : DEFAULT_HAND_LIMIT;
 }
 
-export interface ScoreInputPlayer {
-  id: string;
-  name: string;
-  colorId: string;
-  avatar: string;
-  capturedAnimals: ZooCardDef[];
+export function hasEventShield(permanentGearIds: string[]): boolean {
+  return permanentGearIds.some((id) => ZOO_CARD_MAP[id]?.gearEffect === 'event_shield');
+}
+
+export function calcAnimalsVp(capturedAnimalIds: string[]): number {
+  let total = 0;
+  for (const id of capturedAnimalIds) {
+    const def = ZOO_CARD_MAP[id];
+    if (def && (def.kind === 'animal' || def.kind === 'legendary')) {
+      total += def.vp;
+    }
+  }
+  return total;
 }
 
 export function calculateFinalScores(
-  p1: ScoreInputPlayer,
-  p2: ScoreInputPlayer,
-  reason: ScoreSummary['reason']
-): ScoreSummary {
-  const c1 = p1.capturedAnimals.length;
-  const c2 = p2.capturedAnimals.length;
+  players: PlayerPublicState[],
+  reason: GameOverSummary['reason'],
+): GameOverSummary {
+  const count0 = players[0]?.capturedAnimals.length ?? 0;
+  const count1 = players[1]?.capturedAnimals.length ?? 0;
 
-  let b1 = 0;
-  let b2 = 0;
-  if (c1 > c2) {
-    b1 = 3;
-  } else if (c2 > c1) {
-    b2 = 3;
-  } else {
-    b1 = 2;
-    b2 = 2;
+  let bonus0 = 0;
+  let bonus1 = 0;
+  if (count0 > count1) {
+    bonus0 = 3;
+  } else if (count1 > count0) {
+    bonus1 = 3;
+  } else if (players.length === 2) {
+    bonus0 = 2;
+    bonus1 = 2;
   }
 
-  const vp1 = p1.capturedAnimals.reduce((s, c) => s + c.vp, 0);
-  const vp2 = p2.capturedAnimals.reduce((s, c) => s + c.vp, 0);
+  const breakdowns: PlayerScoreBreakdown[] = players.map((p, idx) => {
+    const baseVp = calcAnimalsVp(p.capturedAnimals);
+    const bestKeeperBonus = idx === 0 ? bonus0 : bonus1;
+    return {
+      seat: p.seat,
+      sessionId: p.sessionId,
+      name: p.name,
+      avatarId: p.avatarId,
+      baseVp,
+      bestKeeperBonus,
+      totalVp: baseVp + bestKeeperBonus,
+      animalCount: p.capturedAnimals.length,
+      capturedAnimals: [...p.capturedAnimals],
+    };
+  });
 
-  const leg1 = p1.capturedAnimals.filter((c) => c.kind === 'legendary').length;
-  const leg2 = p2.capturedAnimals.filter((c) => c.kind === 'legendary').length;
-
-  const s1: PlayerScoreBreakdown = {
-    playerId: p1.id,
-    name: p1.name,
-    colorId: p1.colorId,
-    avatar: p1.avatar,
-    animalVp: vp1,
-    bestKeeperBonus: b1,
-    totalVp: vp1 + b1,
-    animalCount: c1,
-    legendaryCount: leg1,
-  };
-
-  const s2: PlayerScoreBreakdown = {
-    playerId: p2.id,
-    name: p2.name,
-    colorId: p2.colorId,
-    avatar: p2.avatar,
-    animalVp: vp2,
-    bestKeeperBonus: b2,
-    totalVp: vp2 + b2,
-    animalCount: c2,
-    legendaryCount: leg2,
-  };
-
-  let winnerId: string | 'tie' = 'tie';
-  let tieBreak = false;
-
-  if (s1.totalVp > s2.totalVp) {
-    winnerId = s1.playerId;
-  } else if (s2.totalVp > s1.totalVp) {
-    winnerId = s2.playerId;
-  } else if (s1.animalCount > s2.animalCount) {
-    winnerId = s1.playerId;
-    tieBreak = true;
-  } else if (s2.animalCount > s1.animalCount) {
-    winnerId = s2.playerId;
-    tieBreak = true;
-  } else {
-    winnerId = 'tie';
+  let winnerSeat: 0 | 1 | null = null;
+  if (breakdowns.length === 2) {
+    const [a, b] = breakdowns;
+    if (a.totalVp > b.totalVp) winnerSeat = a.seat;
+    else if (b.totalVp > a.totalVp) winnerSeat = b.seat;
+    else if (a.animalCount > b.animalCount) winnerSeat = a.seat;
+    else if (b.animalCount > a.animalCount) winnerSeat = b.seat;
+    else winnerSeat = null;
   }
 
   return {
-    winnerId,
     reason,
-    tieBreak,
-    players: [s1, s2],
+    winnerSeat,
+    players: breakdowns,
   };
 }

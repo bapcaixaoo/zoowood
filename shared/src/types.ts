@@ -1,25 +1,12 @@
-export type CareColor = 'red' | 'blue' | 'green' | 'amber' | 'purple';
+export type CardSuit = 'red' | 'blue' | 'green' | 'orange' | 'purple';
+
+export type ApproachType = 'feed' | 'play' | 'train';
 
 export type CareCard =
-  | {
-      id: string;
-      kind: 'normal';
-      color: CareColor;
-      value: number;
-    }
-  | {
-      id: string;
-      kind: 'lucky_treat';
-    };
+  | { id: string; kind: 'number'; suit: CardSuit; value: number }
+  | { id: string; kind: 'lucky_treat' };
 
-export type Approach = 'feed' | 'play' | 'train';
-
-export type ZooCardKind =
-  | 'animal'
-  | 'legendary'
-  | 'gear_permanent'
-  | 'gear_oneshot'
-  | 'event';
+export type ZooCardKind = 'animal' | 'legendary' | 'gear' | 'event';
 
 export type GearEffectId =
   | 'feed_plus2'
@@ -27,183 +14,269 @@ export type GearEffectId =
   | 'train_plus2'
   | 'all_plus1'
   | 'hand_limit_11'
-  | 'event_immune'
+  | 'event_shield'
   | 'reroll_2'
-  | 'roll_plus2'
+  | 'boost_plus2'
   | 'draw_2_free'
-  | 'fail_rescue';
+  | 'rescue_boat';
 
 export type EventEffectId =
   | 'golden_hour'
-  | 'rainstorm'
+  | 'tropical_rain'
   | 'gift_exchange'
-  | 'renovation';
+  | 'renewal_festival';
 
-export interface ZooThresholds {
-  feed: number;
-  play: number;
-  train: number;
-}
+export type KenneyFxPreset =
+  | 'spark_burst'
+  | 'heart_bloom'
+  | 'leaf_swirl'
+  | 'water_splash'
+  | 'feather_gold'
+  | 'frost_ring'
+  | 'fire_ring'
+  | 'holy_aura'
+  | 'legendary_unicorn'
+  | 'legendary_dragon'
+  | 'gear_glow'
+  | 'event_sun'
+  | 'event_rain'
+  | 'event_swap'
+  | 'event_breeze';
 
 export interface ZooCardDef {
-  id: number;
-  key: string;
+  id: string;
+  order: number;
   name: string;
   kind: ZooCardKind;
   vp: number;
-  thresholds?: ZooThresholds;
-  assetType: 'pet' | 'item';
-  assetFile: string;
-  fx: string[];
-  description?: string;
+  thresholds?: Record<ApproachType, number>;
+  modelFile?: string;
+  itemImage?: string;
+  gearMode?: 'permanent' | 'one_time';
   gearEffect?: GearEffectId;
   eventEffect?: EventEffectId;
+  description?: string;
+  fxPreset: KenneyFxPreset;
 }
 
-export type GamePhase =
-  | 'lobby'
-  | 'playing'
-  | 'rolling'
-  | 'capture_decision'
-  | 'fail_discard'
-  | 'event_prompt'
-  | 'finished';
-
-export interface ActiveCaptureState {
-  playerId: string;
-  targetSlotIndex: number;
-  targetCard: ZooCardDef;
-  approach: Approach;
-  playedCards: CareCard[];
-  dice: number[];
-  rerolledIndices: number[];
-  permanentBonus: number;
-  nectarBonus: number;
-  threshold: number;
-  total: number;
-  success: boolean;
-  pumpkinUsed: boolean;
-  nectarUsed: boolean;
-  canUsePumpkin: boolean;
-  canUseNectar: boolean;
-  canUseCanoe: boolean;
-  decisionDeadline: number | null;
-  lastActionLabel?: string;
-}
-
-export interface ActiveEventState {
-  card: ZooCardDef;
-  pendingPlayerIds: string[];
-  submittedPlayerIds: string[];
-  immunePlayerIds: string[];
-  summaryText: string;
-  deadline: number | null;
-}
-
-export interface PlayerProfile {
-  name: string;
-  colorId: string;
-  avatar: string;
-}
-
-export interface PlayerPublicView {
+export interface AvatarDef {
   id: string;
   name: string;
-  colorId: string;
-  avatar: string;
+  role: string;
+  modelFile: string;
+}
+
+export interface EmoteDef {
+  id: string;
+  label: string;
+  imageFile: string;
+}
+
+export interface TetTrack {
+  title: string;
+  startSeconds: number;
+}
+
+export type GamePhase = 'lobby' | 'playing' | 'finished';
+
+export interface PlayerPublicState {
+  sessionId: string;
+  seat: 0 | 1;
+  name: string;
+  avatarId: string;
   connected: boolean;
   ready: boolean;
-  isHost: boolean;
   handCount: number;
-  /** Only populated for the viewing player themselves! Never sent for opponent. */
-  hand?: CareCard[];
-  capturedAnimals: ZooCardDef[];
-  gears: ZooCardDef[];
-  vpFromAnimals: number;
+  capturedAnimals: string[];
+  permanentGear: string[];
+  oneTimeGear: string[];
+  vp: number;
   animalCount: number;
-  handLimit: number;
 }
 
-export interface ChatLogEntry {
-  id: string;
-  kind: 'system' | 'chat';
-  senderId?: string;
-  senderName?: string;
-  senderColorId?: string;
+export interface PendingRerollOrBoost {
+  phase: 'reroll_or_boost';
+  actorSessionId: string;
+  slotIndex: number;
+  targetCardId: string;
+  approach: ApproachType;
+  playedCardIds: string[];
+  dice: number[];
+  permanentBonus: number;
+  tempBonus: number;
+  threshold: number;
+  rerollUsed: boolean;
+  boostUsed: boolean;
+  canReroll: boolean;
+  canBoost: boolean;
+}
+
+export interface PendingDiscardOnFail {
+  phase: 'discard_on_fail';
+  actorSessionId: string;
+  slotIndex: number;
+  targetCardId: string;
+  approach: ApproachType;
+  playedCardIds: string[];
+  dice: number[];
+  total: number;
+  threshold: number;
+  canRescue: boolean;
+}
+
+export interface PendingEventChoice {
+  phase: 'event_discard' | 'event_gift';
+  eventCardId: string;
+  eventEffect: EventEffectId;
+  pendingSessionIds: string[];
+  submittedSessionIds: string[];
+}
+
+export type PendingInteraction =
+  | PendingRerollOrBoost
+  | PendingDiscardOnFail
+  | PendingEventChoice;
+
+export type MatchEvent =
+  | {
+      seq: number;
+      type: 'game_started';
+      firstTurnSeat: 0 | 1;
+    }
+  | {
+      seq: number;
+      type: 'cards_drawn';
+      seat: 0 | 1;
+      count: number;
+      luckyTreats: number;
+      reshuffled: boolean;
+      source: 'reload' | 'gear' | 'event' | 'rescue';
+    }
+  | {
+      seq: number;
+      type: 'capture_attempt';
+      seat: 0 | 1;
+      slotIndex: number;
+      targetCardId: string;
+      approach: ApproachType;
+      cardCount: number;
+      dice: number[];
+      bonus: number;
+      total: number;
+      threshold: number;
+      isReroll?: boolean;
+      rerolledIndices?: number[];
+    }
+  | {
+      seq: number;
+      type: 'gear_used';
+      seat: 0 | 1;
+      cardId: string;
+      effect: GearEffectId;
+      detail: string;
+    }
+  | {
+      seq: number;
+      type: 'capture_success';
+      seat: 0 | 1;
+      slotIndex: number;
+      cardId: string;
+      isLegendary: boolean;
+      isGear: boolean;
+      total: number;
+      threshold: number;
+    }
+  | {
+      seq: number;
+      type: 'capture_fail';
+      seat: 0 | 1;
+      slotIndex: number;
+      cardId: string;
+      rescued: boolean;
+      total: number;
+      threshold: number;
+    }
+  | {
+      seq: number;
+      type: 'event_triggered';
+      cardId: string;
+      effect: EventEffectId;
+      title: string;
+      description: string;
+      shieldedSeats: (0 | 1)[];
+      replacedCardId?: string;
+    }
+  | {
+      seq: number;
+      type: 'deck_reshuffled';
+      reshuffleCount: number;
+      endAfterCurrentTurn: boolean;
+    }
+  | {
+      seq: number;
+      type: 'emote';
+      seat: 0 | 1;
+      emoteId: string;
+    }
+  | {
+      seq: number;
+      type: 'game_over';
+      summary: GameOverSummary;
+    };
+
+export interface LogEntry {
+  id: number;
+  time: number;
   text: string;
-  ts: number;
+  tone: 'info' | 'success' | 'fail' | 'event' | 'gear' | 'legendary';
 }
 
-export interface EmotePayload {
-  id: string;
-  playerId: string;
-  emoteKey: string;
-  ts: number;
+export interface ChatMessage {
+  id: number;
+  seat: 0 | 1;
+  name: string;
+  text: string;
+  time: number;
 }
 
 export interface PlayerScoreBreakdown {
-  playerId: string;
+  seat: 0 | 1;
+  sessionId: string;
   name: string;
-  colorId: string;
-  avatar: string;
-  animalVp: number;
+  avatarId: string;
+  baseVp: number;
   bestKeeperBonus: number;
   totalVp: number;
   animalCount: number;
-  legendaryCount: number;
+  capturedAnimals: string[];
 }
 
-export interface ScoreSummary {
-  winnerId: string | 'tie';
-  reason: 'both_legendaries' | 'care_deck_exhausted' | 'forfeit';
-  tieBreak: boolean;
-  players: [PlayerScoreBreakdown, PlayerScoreBreakdown];
+export interface GameOverSummary {
+  reason: 'both_legendaries' | 'deck_depleted';
+  winnerSeat: 0 | 1 | null;
+  players: PlayerScoreBreakdown[];
 }
 
-export interface FxCue {
-  id: string;
-  effects: string[];
-  target: 'center' | 'slot' | 'player' | 'opponent' | 'fullscreen';
-  slotIndex?: number;
-  playerId?: string;
-  isLegendary?: boolean;
-  sound?: string;
-  voice?: string;
-}
-
-export interface SanitizedGameState {
+export interface GameStateSnapshot {
   roomId: string;
   phase: GamePhase;
-  players: PlayerPublicView[];
-  currentTurnPlayerId: string | null;
+  players: PlayerPublicState[];
+  mySeat: 0 | 1 | null;
+  myHand: CareCard[];
+  turnSeat: 0 | 1;
   turnNumber: number;
   turnDeadline: number | null;
   pausedRemainingMs: number | null;
-  landscape: (ZooCardDef | null)[];
+  board: (string | null)[];
   zooDeckCount: number;
   careDeckCount: number;
   careDiscardCount: number;
-  careDeckReshuffles: number;
-  finalTurnTriggered: boolean;
-  activeCapture: ActiveCaptureState | null;
-  activeEvent: ActiveEventState | null;
-  scoreSummary: ScoreSummary | null;
-  logs: ChatLogEntry[];
-  lastLuckyTreatPlayerId: string | null;
-  serverTime: number;
-}
-
-export interface CaptureOdds {
-  probability: number;
-  percent: number;
-  minTotal: number;
-  maxTotal: number;
-  expectedTotal: number;
-  guaranteed: boolean;
-  impossible: boolean;
-}
-
-export interface ActionResult {
-  ok: boolean;
-  error?: string;
+  careReshuffleCount: number;
+  endAfterCurrentTurn: boolean;
+  pending: PendingInteraction | null;
+  events: MatchEvent[];
+  eventSeq: number;
+  logs: LogEntry[];
+  chat: ChatMessage[];
+  gameOver: GameOverSummary | null;
 }
