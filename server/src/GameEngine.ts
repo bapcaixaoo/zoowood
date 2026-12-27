@@ -897,7 +897,9 @@ export class GameEngine {
       if (def.gearMode === 'permanent') player.permanentGear.push(targetId);
       else player.oneTimeGear.push(targetId);
     } else {
-      player.capturedAnimals.push(targetId);
+      if (!player.capturedAnimals.includes(targetId)) {
+        player.capturedAnimals.push(targetId);
+      }
     }
 
     this.pushEvent({

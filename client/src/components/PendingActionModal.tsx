@@ -17,9 +17,9 @@ function MiniCardButton({ card, selected, onClick }: { card: CareCard; selected?
     <button
       type="button"
       onClick={onClick}
-      className={`h-12 w-10 rounded-lg border-2 font-black text-sm shadow transition-transform ${
+      className={`h-13 w-11 rounded-xl border-2 border-b-[4px] font-cute font-extrabold text-base shadow transition-transform ${
         SUIT_BG[card.suit]
-      } ${selected ? '-translate-y-1.5 ring-2 ring-yellow-300' : 'hover:-translate-y-0.5'}`}
+      } ${selected ? '-translate-y-1.5 ring-4 ring-yellow-300' : 'hover:-translate-y-0.5'}`}
     >
       {card.value}
     </button>

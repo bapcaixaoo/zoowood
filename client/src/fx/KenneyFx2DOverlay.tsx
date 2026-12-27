@@ -151,6 +151,47 @@ class Fx2DController {
     }
   }
 
+  drawCardTrail(): void {
+    const startX = this.width * 0.5;
+    const startY = 48;
+    const targetY = this.height - 86;
+    const keys = ['star1', 'star4', 'spark1'];
+    for (let i = 0; i < 10; i++) {
+      window.setTimeout(() => {
+        const progress = i / 9;
+        this.spawn({
+          x: startX + (Math.random() - 0.5) * 90 * progress,
+          y: startY + (targetY - startY) * progress,
+          vx: (Math.random() - 0.5) * 40,
+          vy: 45 + Math.random() * 55,
+          size: 18 + Math.random() * 14,
+          maxLife: 0.45 + Math.random() * 0.2,
+          gravity: 30,
+          imgKey: keys[i % keys.length],
+        });
+      }, i * 24);
+    }
+  }
+
+  comboReadySparkle(): void {
+    const cx = this.width * 0.5;
+    const cy = this.height - 122;
+    const keys = ['star4', 'spark4', 'light1'];
+    for (let i = 0; i < 8; i++) {
+      const ang = (Math.PI * 2 * i) / 8;
+      this.spawn({
+        x: cx + (Math.random() - 0.5) * 260,
+        y: cy + (Math.random() - 0.5) * 24,
+        vx: Math.cos(ang) * 45,
+        vy: -40 - Math.random() * 45,
+        size: 18 + Math.random() * 12,
+        maxLife: 0.5 + Math.random() * 0.2,
+        gravity: 20,
+        imgKey: keys[i % keys.length],
+      });
+    }
+  }
+
   tick(ctx: CanvasRenderingContext2D, dt: number): boolean {
     ctx.clearRect(0, 0, this.width, this.height);
     let anyActive = false;

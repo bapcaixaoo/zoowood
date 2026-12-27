@@ -10,7 +10,7 @@ import { create } from 'zustand';
 import { fx2D } from '../fx/KenneyFx2DOverlay';
 import { audio } from '../lib/audio';
 import { getSavedAvatarId, getSavedName, getSessionId, getSocket, saveAvatarId, saveName } from '../lib/socket';
-import type { CameraPreset, GraphicsQuality, ZooParkEngine } from '../scene/ZooParkEngine';
+import type { CameraPreset, GraphicsQuality, HoveredGearInfo, ZooParkEngine } from '../scene/ZooParkEngine';
 
 export interface EventBannerState {
   cardId: string;
@@ -36,6 +36,7 @@ interface GameStoreState {
   graphicsQuality: GraphicsQuality;
   isAnimating: boolean;
   activeEventBanner: EventBannerState | null;
+  hoveredGear: HoveredGearInfo | null;
   thumbnails: Record<string, string>;
   openModal: 'none' | 'rules' | 'chat' | 'bgm' | 'emotes';
 
@@ -43,6 +44,7 @@ interface GameStoreState {
   engineRef: ZooParkEngine | null;
   setEngineRef: (e: ZooParkEngine | null) => void;
   setThumbnails: (m: Record<string, string>) => void;
+  setHoveredGear: (info: HoveredGearInfo | null) => void;
 
   // Profile / Lobby
   setPlayerName: (name: string) => void;
@@ -101,6 +103,14 @@ function wait(ms: number): Promise<void> {
   return new Promise((r) => window.setTimeout(r, ms));
 }
 
+function gearEffectLabel(effect: string): string {
+  if (effect === 'boost_plus2') return '+2 Điểm!';
+  if (effect === 'reroll_2') return 'Tung Lại!';
+  if (effect === 'draw_2_free') return '+2 Lá!';
+  if (effect === 'rescue_boat') return 'Cứu Hộ!';
+  return 'Kích Hoạt!';
+}
+
 async function runPacingQueue(get: () => GameStoreState, set: (partial: Partial<GameStoreState>) => void): Promise<void> {
   if (pacingRunning) return;
   pacingRunning = true;
@@ -122,9 +132,10 @@ async function runPacingQueue(get: () => GameStoreState, set: (partial: Partial<
         audio.play('voGo', 0.85);
       } else if (ev.type === 'cards_drawn') {
         audio.playRandomCardSlide();
+        fx2D.drawCardTrail();
         if (ev.luckyTreats > 0) {
           audio.play('coins', 0.85);
-          if (eng) eng.playGearUsed(sideOf(ev.seat));
+          eng?.playGearUsed(sideOf(ev.seat), 'Bánh Thưởng +2!');
         }
         await wait(240);
       } else if (ev.type === 'capture_attempt') {
@@ -146,24 +157,36 @@ async function runPacingQueue(get: () => GameStoreState, set: (partial: Partial<
       } else if (ev.type === 'gear_used') {
         audio.play('voPowerUp', 0.9);
         audio.play('magic1', 0.8);
-        eng?.playGearUsed(sideOf(ev.seat));
-        await wait(420);
+        eng?.playGearActivateAtRack(sideOf(ev.seat), ev.cardId, gearEffectLabel(ev.effect));
+        await wait(440);
       } else if (ev.type === 'capture_success') {
         const side = sideOf(ev.seat);
-        if (ev.isLegendary) {
-          audio.playLegendaryCapture();
-          fx2D.burstCenter(true);
-          fx2D.fireworks(3);
-        } else {
-          audio.play('voCorrect', 0.85);
-          audio.play('confirm', 0.8);
+        const def = ZOO_CARD_MAP[ev.cardId];
+        if (ev.isGear) {
+          audio.play('voPowerUp', 0.85);
+          audio.play('magic1', 0.75);
           fx2D.burstCenter(false);
+          if (eng) {
+            await eng.playGearFlyToRack(side, ev.cardId);
+            eng.hideDiceSoon(1100);
+          }
+          await wait(900);
+        } else {
+          if (ev.isLegendary) {
+            audio.playLegendaryCapture();
+            fx2D.burstCenter(true);
+            fx2D.fireworks(3);
+          } else {
+            audio.play('voCorrect', 0.85);
+            audio.play('confirm', 0.8);
+            fx2D.burstCenter(false);
+          }
+          if (eng) {
+            await eng.playCaptureArcToPen(side, ev.cardId, def?.vp ?? 0);
+            eng.hideDiceSoon(1200);
+          }
+          await wait(ev.isLegendary ? 1300 : 980);
         }
-        if (eng) {
-          await eng.playCaptureArcToPen(side, ev.cardId);
-          eng.hideDiceSoon(1200);
-        }
-        await wait(ev.isLegendary ? 1300 : 950);
       } else if (ev.type === 'capture_fail') {
         audio.play('voWrong', 0.8);
         audio.play('error', 0.7);
@@ -204,6 +227,21 @@ async function runPacingQueue(get: () => GameStoreState, set: (partial: Partial<
   } finally {
     pacingRunning = false;
     set({ isAnimating: false });
+    const latest = get().snapshot;
+    const eng = get().engineRef;
+    if (latest && eng && latest.phase !== 'lobby') {
+      const mySeat = latest.mySeat ?? 0;
+      const myP = latest.players.find((p) => p.seat === mySeat);
+      const oppP = latest.players.find((p) => p.seat !== mySeat);
+      if (myP) {
+        void eng.syncPenAnimals('my', myP.capturedAnimals);
+        void eng.syncPenGear('my', myP.permanentGear, myP.oneTimeGear);
+      }
+      if (oppP) {
+        void eng.syncPenAnimals('opp', oppP.capturedAnimals);
+        void eng.syncPenGear('opp', oppP.permanentGear, oppP.oneTimeGear);
+      }
+    }
   }
 }
 
@@ -217,14 +255,22 @@ function syncSceneFromSnapshot(eng: ZooParkEngine | null, snap: GameStateSnapsho
   }
 
   eng.applyMode('match');
-  const myP = snap.players.find((p) => p.seat === (snap.mySeat ?? 0));
-  const oppP = snap.players.find((p) => p.seat !== (snap.mySeat ?? 0));
-  if (myP || oppP) {
-    void eng.syncPlayerAvatars(myP?.avatarId || playerAvatarFallback, oppP?.avatarId || 'male-a');
-  }
+  const mySeat = snap.mySeat ?? 0;
+  const myP = snap.players.find((p) => p.seat === mySeat) ?? null;
+  const oppP = snap.players.find((p) => p.seat !== mySeat) ?? null;
+  void eng.syncPlayerAvatars(
+    myP ? { avatarId: myP.avatarId, name: myP.name } : null,
+    oppP ? { avatarId: oppP.avatarId, name: oppP.name } : null,
+  );
   if (!pacingRunning && pacingQueue.length === 0) {
-    if (myP) void eng.syncPenAnimals('my', myP.capturedAnimals);
-    if (oppP) void eng.syncPenAnimals('opp', oppP.capturedAnimals);
+    if (myP) {
+      void eng.syncPenAnimals('my', myP.capturedAnimals);
+      void eng.syncPenGear('my', myP.permanentGear, myP.oneTimeGear);
+    }
+    if (oppP) {
+      void eng.syncPenAnimals('opp', oppP.capturedAnimals);
+      void eng.syncPenGear('opp', oppP.permanentGear, oppP.oneTimeGear);
+    }
   }
 }
 
@@ -244,6 +290,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   graphicsQuality: loadQuality(),
   isAnimating: false,
   activeEventBanner: null,
+  hoveredGear: null,
   thumbnails: {},
   openModal: 'none',
   engineRef: null,
@@ -259,6 +306,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setThumbnails: (m) => set((s) => ({ thumbnails: { ...s.thumbnails, ...m } })),
+  setHoveredGear: (info) => set({ hoveredGear: info }),
 
   setPlayerName: (name) => {
     saveName(name);
@@ -304,6 +352,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedApproach && valid.includes(selectedApproach)
         ? selectedApproach
         : valid[0] ?? null;
+
+    if (!exists && valid.length > 0 && next.length >= 2) {
+      fx2D.comboReadySparkle();
+    }
 
     set({ selectedHandIds: next, selectedApproach: nextApproach });
   },
@@ -355,6 +407,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     initializedSocket = true;
     const socket = getSocket();
 
+    socket.off('connect');
+    socket.off('disconnect');
+    socket.off('game:state');
+
     socket.on('connect', () => {
       set({ connected: true });
       const match = window.location.pathname.match(/^\/r\/([A-Za-z0-9]{4,8})$/);
@@ -371,13 +427,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (roomChanged) {
         lastProcessedSeq = 0;
         pacingQueue = [];
-        set({ selectedHandIds: [], selectedTargetSlot: null, selectedApproach: null, activeEventBanner: null });
+        set({ selectedHandIds: [], selectedTargetSlot: null, selectedApproach: null, activeEventBanner: null, hoveredGear: null });
         if (window.location.pathname !== `/r/${snap.roomId}`) {
           window.history.replaceState({}, '', `/r/${snap.roomId}`);
         }
       }
 
-      // Drop selected hand cards no longer in hand
       const handSet = new Set(snap.myHand.map((c) => c.id));
       const keptSelected = get().selectedHandIds.filter((id) => handSet.has(id));
       const validSlot =
@@ -392,27 +447,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
 
       const eng = get().engineRef;
-      syncSceneFromSnapshot(eng, snap, get().avatarId);
+      const mySeat = snap.mySeat ?? 0;
+      const sideOf = (seat: 0 | 1): 'my' | 'opp' => (seat === mySeat ? 'my' : 'opp');
 
-      // Enqueue unseen match events
+      // 1. Identify & enqueue fresh events BEFORE syncing pens (prevents static+flying duplicate!)
       const fresh = snap.events.filter((e) => e.seq > lastProcessedSeq);
+      const shouldSkipBacklog = roomChanged && snap.phase === 'playing' && fresh.length > 3;
+
       if (fresh.length > 0) {
-        // On initial reconnect mid-game, skip old backlog and only show latest emote/game_over
-        if (roomChanged && snap.phase === 'playing' && fresh.length > 3) {
+        if (shouldSkipBacklog) {
           lastProcessedSeq = snap.eventSeq;
         } else {
           lastProcessedSeq = fresh[fresh.length - 1].seq;
+          for (const ev of fresh) {
+            if (ev.type === 'capture_success' && !ev.isGear) {
+              eng?.markFlyingCard(sideOf(ev.seat), ev.cardId);
+            }
+          }
           pacingQueue.push(...fresh);
-          void runPacingQueue(get, set);
         }
       }
 
-      // Sync pen animals after any event completes
-      if (!pacingRunning && pacingQueue.length === 0 && eng && snap.phase !== 'lobby') {
-        const myP = snap.players.find((p) => p.seat === (snap.mySeat ?? 0));
-        const oppP = snap.players.find((p) => p.seat !== (snap.mySeat ?? 0));
-        if (myP) void eng.syncPenAnimals('my', myP.capturedAnimals);
-        if (oppP) void eng.syncPenAnimals('opp', oppP.capturedAnimals);
+      // 2. Sync scene (avatars always exact; pens/gears only when idle or excluding flying card)
+      syncSceneFromSnapshot(eng, snap, get().avatarId);
+
+      // 3. Kick off pacing queue
+      if (fresh.length > 0 && !shouldSkipBacklog) {
+        void runPacingQueue(get, set);
       }
     });
   },

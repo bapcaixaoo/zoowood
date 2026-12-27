@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   APPROACH_LABELS,
   calcWinProbabilityInt,
@@ -15,6 +15,7 @@ import {
   Camera,
   Check,
   Copy,
+  Crown,
   Dices,
   Layers,
   Maximize2,
@@ -22,25 +23,63 @@ import {
   Music,
   Smile,
   Sparkles,
+  Star,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
 import { useGameStore } from '../store/useGameStore';
 import { BgmPopover } from './BgmPopover';
 import { ChatDrawer, EmotePopover } from './EmoteChatDrawer';
+import { GearTooltip } from './GearTooltip';
 import { RulesModal } from './RulesModal';
 import { TurnCountdown } from './TurnCountdown';
 
-const SUIT_STYLE: Record<CardSuit, { bg: string; label: string }> = {
-  red: { bg: 'bg-rose-500 border-rose-700 text-white', label: 'Đỏ' },
-  blue: { bg: 'bg-sky-500 border-sky-700 text-white', label: 'Lam' },
-  green: { bg: 'bg-emerald-500 border-emerald-700 text-white', label: 'Lá' },
-  orange: { bg: 'bg-amber-500 border-amber-700 text-white', label: 'Cam' },
-  purple: { bg: 'bg-purple-500 border-purple-700 text-white', label: 'Tím' },
+const SUIT_STYLE: Record<
+  CardSuit,
+  { outer: string; inner: string; badge: string; text: string; label: string; glyph: string }
+> = {
+  red: {
+    outer: 'bg-rose-400 border-rose-600',
+    inner: 'bg-rose-50 text-rose-700',
+    badge: 'bg-rose-500 text-white',
+    text: 'text-rose-600',
+    label: 'Đỏ',
+    glyph: '🍓',
+  },
+  blue: {
+    outer: 'bg-sky-400 border-sky-600',
+    inner: 'bg-sky-50 text-sky-700',
+    badge: 'bg-sky-500 text-white',
+    text: 'text-sky-600',
+    label: 'Lam',
+    glyph: '💧',
+  },
+  green: {
+    outer: 'bg-emerald-400 border-emerald-600',
+    inner: 'bg-emerald-50 text-emerald-700',
+    badge: 'bg-emerald-500 text-white',
+    text: 'text-emerald-600',
+    label: 'Lá',
+    glyph: '🍀',
+  },
+  orange: {
+    outer: 'bg-amber-400 border-amber-600',
+    inner: 'bg-amber-50 text-amber-800',
+    badge: 'bg-amber-500 text-white',
+    text: 'text-amber-600',
+    label: 'Cam',
+    glyph: '☀️',
+  },
+  purple: {
+    outer: 'bg-violet-400 border-violet-600',
+    inner: 'bg-violet-50 text-violet-700',
+    badge: 'bg-violet-500 text-white',
+    text: 'text-violet-600',
+    label: 'Tím',
+    glyph: '✦',
+  },
 };
 
 const SUIT_ORDER: Record<CardSuit, number> = { red: 0, blue: 1, green: 2, orange: 3, purple: 4 };
-
 const CAM_LABELS = { overview: 'Toàn cảnh', my_pen: 'Chuồng tôi', opp_pen: 'Chuồng bạn', victory: 'Chiến thắng' };
 
 export function GameHUD() {
@@ -56,6 +95,7 @@ export function GameHUD() {
   const openModal = useGameStore((s) => s.openModal);
 
   const setOpenModal = useGameStore((s) => s.setOpenModal);
+  const setHoveredGear = useGameStore((s) => s.setHoveredGear);
   const toggleHandCard = useGameStore((s) => s.toggleHandCard);
   const selectTargetSlot = useGameStore((s) => s.selectTargetSlot);
   const selectApproach = useGameStore((s) => s.selectApproach);
@@ -120,36 +160,46 @@ export function GameHUD() {
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 select-none overflow-hidden">
       {/* TOP BAR */}
-      <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-2xl bg-white/90 border border-emerald-200 shadow-lg px-3 py-1.5">
+      <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF5]/95 border-2 border-emerald-200 border-b-[3px] shadow-lg px-3 py-1.5">
         {/* My Pen summary */}
         <div className="flex items-center gap-2 min-w-0">
           {myP && thumbs[`avatar:${myP.avatarId}`] && (
             <img
               src={thumbs[`avatar:${myP.avatarId}`]}
               alt={myP.name}
-              className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-300 object-contain shrink-0"
+              className="w-8 h-8 rounded-xl bg-emerald-50 border-2 border-emerald-300 object-contain shrink-0"
             />
           )}
           <div className="leading-tight min-w-0">
-            <div className="text-xs font-black text-emerald-900 truncate">
-              {myP?.name || 'Bạn'} <span className="text-[10px] font-bold text-slate-500">(Chuồng trái)</span>
+            <div className="font-cute text-sm font-extrabold text-emerald-900 truncate leading-none">
+              {myP?.name || 'Bạn'}
             </div>
-            <div className="text-[11px] font-extrabold text-amber-700">
+            <div className="text-[11px] font-extrabold text-amber-700 mt-0.5">
               {myP?.vp ?? 0} VP · {myP?.animalCount ?? 0} thú
             </div>
           </div>
           {myP && (myP.permanentGear.length > 0 || myP.oneTimeGear.length > 0) && (
             <div className="hidden xl:flex items-center gap-1 ml-1">
-              {[...myP.permanentGear, ...myP.oneTimeGear].slice(0, 4).map((gid, i) => {
+              {[...myP.permanentGear, ...myP.oneTimeGear].slice(0, 6).map((gid, i) => {
                 const def = ZOO_CARD_MAP[gid];
                 return def?.itemImage ? (
-                  <img
+                  <button
                     key={`${gid}_${i}`}
-                    src={`/assets/items/${def.itemImage}`}
-                    alt={def.name}
-                    title={`${def.name}: ${def.description}`}
-                    className="w-6 h-6 rounded-md bg-amber-50 border border-amber-300 object-contain"
-                  />
+                    type="button"
+                    onMouseEnter={(e) => setHoveredGear({ cardId: gid, owner: 'my', x: e.clientX, y: e.clientY })}
+                    onMouseMove={(e) => setHoveredGear({ cardId: gid, owner: 'my', x: e.clientX, y: e.clientY })}
+                    onMouseLeave={() => setHoveredGear(null)}
+                    onClick={() => {
+                      if (def.gearEffect === 'draw_2_free' && isMyTurn) useFreeGear(gid);
+                    }}
+                    className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center transition-transform hover:scale-110 ${
+                      def.gearMode === 'permanent'
+                        ? 'bg-emerald-50 border-emerald-400'
+                        : 'bg-amber-50 border-amber-400'
+                    }`}
+                  >
+                    <img src={`/assets/items/${def.itemImage}`} alt={def.name} className="w-5 h-5 object-contain" />
+                  </button>
                 ) : null;
               })}
             </div>
@@ -159,14 +209,14 @@ export function GameHUD() {
         {/* Center turn + deck info */}
         <div className="flex items-center gap-2 shrink-0">
           <div
-            className={`rounded-full px-3 py-0.5 text-xs font-black ${
-              isMyTurn ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+            className={`font-cute rounded-full px-3.5 py-0.5 text-xs font-extrabold shadow-sm ${
+              isMyTurn ? 'bg-emerald-500 text-white border border-emerald-700' : 'bg-slate-200 text-slate-700'
             }`}
           >
-            {isMyTurn ? 'Lượt của bạn' : `Lượt ${oppP?.name || 'Đối thủ'}`}
+            {isMyTurn ? '✨ Lượt của bạn' : `Lượt ${oppP?.name || 'Đối thủ'}`}
           </div>
           <TurnCountdown />
-          <div className="hidden md:flex items-center gap-2 text-[11px] font-bold text-slate-600 bg-slate-100 rounded-full px-2.5 py-0.5">
+          <div className="hidden md:flex items-center gap-2 text-[11px] font-bold text-slate-600 bg-amber-50 border border-amber-200 rounded-full px-2.5 py-0.5">
             <span className="inline-flex items-center gap-1">
               <Layers className="w-3 h-3 text-emerald-700" />
               Sở Thú: {snapshot.zooDeckCount}
@@ -183,8 +233,10 @@ export function GameHUD() {
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="hidden lg:flex items-center gap-1.5 mr-1">
             <div className="text-right leading-tight">
-              <div className="text-xs font-black text-slate-800 truncate max-w-[100px]">{oppP?.name || 'Đối thủ'}</div>
-              <div className="text-[11px] font-extrabold text-amber-700">
+              <div className="font-cute text-sm font-extrabold text-slate-800 truncate max-w-[100px] leading-none">
+                {oppP?.name || 'Đối thủ'}
+              </div>
+              <div className="text-[11px] font-extrabold text-amber-700 mt-0.5">
                 {oppP?.vp ?? 0} VP · {oppP?.animalCount ?? 0} thú · {oppP?.handCount ?? 0} lá
               </div>
             </div>
@@ -192,7 +244,7 @@ export function GameHUD() {
               <img
                 src={thumbs[`avatar:${oppP.avatarId}`]}
                 alt={oppP.name}
-                className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-300 object-contain shrink-0"
+                className="w-8 h-8 rounded-xl bg-amber-50 border-2 border-amber-300 object-contain shrink-0"
               />
             )}
           </div>
@@ -200,7 +252,7 @@ export function GameHUD() {
           <button
             onClick={copyRoom}
             title={`Copy link phòng ${snapshot.roomId}`}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-1 text-[10px] font-black text-amber-900"
+            className="inline-flex items-center gap-1 rounded-xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-200 px-2 py-1 text-[10px] font-black text-amber-900"
           >
             {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
             <span>{snapshot.roomId}</span>
@@ -208,7 +260,7 @@ export function GameHUD() {
           <button
             onClick={cycleCamera}
             title="Đổi góc Camera [C]"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-100 hover:bg-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700"
           >
             <Camera className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">{CAM_LABELS[cameraMode]}</span>
@@ -216,7 +268,7 @@ export function GameHUD() {
           <button
             onClick={toggleQuality}
             title="Chuyển chế độ đồ họa"
-            className={`rounded-lg px-2 py-1 text-[10px] font-black ${
+            className={`rounded-xl px-2 py-1 text-[10px] font-black ${
               graphicsQuality === 'light' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'
             }`}
           >
@@ -225,37 +277,37 @@ export function GameHUD() {
           <button
             onClick={() => setOpenModal(openModal === 'bgm' ? 'none' : 'bgm')}
             title="Nhạc Tết & Âm lượng [M]/[N]"
-            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600"
+            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600"
           >
             <Music className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => setOpenModal(openModal === 'rules' ? 'none' : 'rules')}
             title="Luật chơi"
-            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+            className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
           >
             <BookOpen className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={toggleFullscreen}
             title="Toàn màn hình [F]"
-            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
+            className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 5 ZOO CARDS ROW (Compact top-center, leaves 3D park & both pens wide open) */}
-      <div className="pointer-events-auto mx-auto mt-1.5 flex items-stretch justify-center gap-2 max-w-[1020px] w-full">
+      {/* 5 CUTE ZOO CARDS ROW */}
+      <div className="pointer-events-auto mx-auto mt-1.5 flex items-stretch justify-center gap-2.5 max-w-[1060px] w-full">
         {snapshot.board.map((cardId, slotIdx) => {
           if (!cardId) {
             return (
               <div
                 key={slotIdx}
-                className="w-[180px] h-[112px] rounded-2xl border-2 border-dashed border-white/60 bg-white/25 flex items-center justify-center text-xs font-bold text-white"
+                className="w-[192px] h-[126px] rounded-[20px] border-2 border-dashed border-white/75 bg-white/25 flex items-center justify-center font-cute text-sm font-extrabold text-white"
               >
-                Trống
+                Ô trống
               </div>
             );
           }
@@ -274,18 +326,67 @@ export function GameHUD() {
             <button
               key={`${cardId}_${slotIdx}`}
               onClick={() => selectTargetSlot(slotIdx)}
-              className={`relative flex flex-col justify-between w-[184px] rounded-2xl border-2 p-2 text-left transition-all shadow-lg ${
+              onMouseEnter={(e) => {
+                if (isGear) setHoveredGear({ cardId, owner: 'board', x: e.clientX, y: e.clientY });
+              }}
+              onMouseMove={(e) => {
+                if (isGear) setHoveredGear({ cardId, owner: 'board', x: e.clientX, y: e.clientY });
+              }}
+              onMouseLeave={() => {
+                if (isGear) setHoveredGear(null);
+              }}
+              className={`relative flex flex-col justify-between w-[196px] rounded-[20px] border-2 border-b-[4px] p-2 text-left transition-all shadow-lg ${
                 isSelected
-                  ? 'border-yellow-400 bg-amber-50 -translate-y-1 ring-2 ring-yellow-300'
+                  ? 'border-yellow-400 bg-[#FFF9DB] -translate-y-1.5 ring-4 ring-yellow-300/60'
                   : isLegendary
-                    ? 'border-amber-400 bg-gradient-to-b from-amber-50 to-white hover:-translate-y-0.5'
+                    ? 'cute-legendary hover:-translate-y-1'
                     : isGear
-                      ? 'border-sky-300 bg-gradient-to-b from-sky-50 to-white hover:-translate-y-0.5'
-                      : 'border-emerald-200 bg-white/95 hover:-translate-y-0.5'
+                      ? 'cute-gear-bg border-sky-300 hover:-translate-y-1'
+                      : 'bg-[#FFFDF5] border-emerald-200 hover:border-emerald-400 hover:-translate-y-1'
               }`}
             >
-              <div className="flex items-start gap-2">
-                <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0 overflow-hidden">
+              {/* Cute top ribbon */}
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span
+                  className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[9px] font-black tracking-wide ${
+                    isLegendary
+                      ? 'bg-amber-400 text-amber-950'
+                      : isGear
+                        ? def.gearMode === 'permanent'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {isLegendary && <Crown className="w-2.5 h-2.5" />}
+                  {isLegendary
+                    ? 'Huyền Thoại'
+                    : isGear
+                      ? def.gearMode === 'permanent'
+                        ? 'Nội tại'
+                        : '1 Lần'
+                      : 'Động Vật'}
+                </span>
+
+                {!isGear && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-300 border border-amber-500 px-1.5 py-0.5 text-[10px] font-black text-amber-950 shadow-sm">
+                    <Star className="w-2.5 h-2.5 fill-amber-600 text-amber-700" />
+                    {def.vp}
+                  </span>
+                )}
+              </div>
+
+              {/* Polka portrait + name */}
+              <div className="flex items-center gap-2">
+                <div
+                  className={`w-12 h-12 rounded-2xl border-2 flex items-center justify-center shrink-0 overflow-hidden cute-polka ${
+                    isLegendary
+                      ? 'bg-amber-100 border-amber-300'
+                      : isGear
+                        ? 'bg-sky-100 border-sky-200'
+                        : 'bg-emerald-100 border-emerald-200'
+                  }`}
+                >
                   {def.modelFile && thumbs[`pet:${def.id}`] ? (
                     <img src={thumbs[`pet:${def.id}`]} alt={def.name} className="w-11 h-11 object-contain" />
                   ) : def.itemImage ? (
@@ -293,46 +394,61 @@ export function GameHUD() {
                   ) : null}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-black text-slate-900 leading-tight truncate">{def.name}</div>
-                  <div className="mt-0.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-black bg-amber-100 text-amber-900">
-                    {isGear ? (
-                      <span>{def.gearMode === 'permanent' ? 'Trang bị VV' : 'Dùng 1 lần'}</span>
-                    ) : (
-                      <span>{isLegendary ? '★ ' : ''}{def.vp} VP</span>
-                    )}
+                  <div className="font-cute text-[13px] font-extrabold text-slate-900 leading-tight truncate">
+                    {def.name}
                   </div>
+                  {isGear && (
+                    <div className="text-[9px] font-bold text-sky-700 leading-tight mt-0.5 line-clamp-2">
+                      Di chuột xem chi tiết
+                    </div>
+                  )}
                 </div>
               </div>
 
+              {/* Candy-pill approach thresholds */}
               {def.thresholds && (
                 <div className="grid grid-cols-3 gap-1 mt-1.5 text-[10px] font-extrabold text-center">
                   {(['feed', 'play', 'train'] as const).map((ap) => {
                     const hl = activeApproach === ap;
+                    const pillIdle =
+                      ap === 'feed'
+                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                        : ap === 'play'
+                          ? 'bg-sky-50 text-sky-900 border-sky-200'
+                          : 'bg-violet-50 text-violet-900 border-violet-200';
+                    const pillActive =
+                      ap === 'feed'
+                        ? 'bg-amber-500 text-white border-amber-700 shadow-sm'
+                        : ap === 'play'
+                          ? 'bg-sky-500 text-white border-sky-700 shadow-sm'
+                          : 'bg-violet-500 text-white border-violet-700 shadow-sm';
                     return (
                       <div
                         key={ap}
-                        className={`rounded-lg py-0.5 border ${
-                          hl
-                            ? 'bg-emerald-600 text-white border-emerald-700'
-                            : 'bg-slate-50 text-slate-700 border-slate-200'
-                        }`}
+                        className={`rounded-xl py-0.5 border transition-colors ${hl ? pillActive : pillIdle}`}
                       >
-                        <div className="text-[8px] font-bold opacity-85">{ap === 'feed' ? 'Ăn' : ap === 'play' ? 'Chơi' : 'Luyện'}</div>
-                        <div>{def.thresholds![ap]}</div>
+                        <div className="text-[8px] font-bold leading-none opacity-90">
+                          {ap === 'feed' ? '🥕 Ăn' : ap === 'play' ? '🎈 Chơi' : '✨ Luyện'}
+                        </div>
+                        <div className="font-cute text-xs font-extrabold leading-tight">
+                          {def.thresholds![ap]}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
               )}
 
+              {/* Glossy win% badge */}
               {winPct !== null && (
                 <div
-                  className={`absolute -top-2 -right-2 rounded-full px-2 py-0.5 text-[10px] font-black shadow border ${
+                  key={`${slotIdx}_${winPct}`}
+                  className={`animate-badge-pop absolute -top-2.5 -right-2 rounded-full px-2 py-0.5 font-cute text-[11px] font-extrabold shadow-md border-2 ${
                     winPct >= 75
-                      ? 'bg-emerald-500 text-white border-emerald-700'
+                      ? 'bg-emerald-500 text-white border-white'
                       : winPct >= 40
-                        ? 'bg-amber-400 text-slate-900 border-amber-600'
-                        : 'bg-rose-500 text-white border-rose-700'
+                        ? 'bg-amber-400 text-slate-900 border-white'
+                        : 'bg-rose-500 text-white border-white'
                   }`}
                 >
                   {winPct}%
@@ -343,25 +459,26 @@ export function GameHUD() {
         })}
       </div>
 
-      {/* SPACER — keeps center 3D Zoo Park, Both Pens & 3D Dice completely visible */}
+      {/* SPACER — wide clear view of both square 3D pens, mounted gears & dice */}
       <div className="flex-1" />
 
       {/* BOTTOM HAND & ACTION DOCK */}
       <div className="pointer-events-auto flex flex-col gap-1.5 max-w-[1260px] w-full mx-auto">
-        {/* Approach chips & primary actions */}
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-1.5">
             {diceCount > 0 && validApproaches.length > 0 && (
-              <div className="flex items-center gap-1 rounded-full bg-white/95 border border-emerald-200 px-2.5 py-1 shadow">
+              <div className="flex items-center gap-1 rounded-full bg-[#FFFDF5]/95 border-2 border-emerald-200 px-3 py-1 shadow-md">
                 <Dices className="w-3.5 h-3.5 text-emerald-700" />
-                <span className="text-[11px] font-black text-slate-800 mr-1">{diceCount} xúc xắc:</span>
+                <span className="font-cute text-xs font-extrabold text-slate-800 mr-1">
+                  {diceCount} xúc xắc:
+                </span>
                 {validApproaches.map((ap) => (
                   <button
                     key={ap}
                     onClick={() => selectApproach(ap)}
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-black transition-transform hover:scale-105 ${
                       activeApproach === ap
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-emerald-500 text-white shadow'
                         : 'bg-slate-100 text-slate-700 hover:bg-emerald-100'
                     }`}
                   >
@@ -375,7 +492,9 @@ export function GameHUD() {
               <button
                 key={`${gid}_${i}`}
                 onClick={() => useFreeGear(gid)}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-black shadow"
+                onMouseEnter={(e) => setHoveredGear({ cardId: gid, owner: 'my', x: e.clientX, y: e.clientY })}
+                onMouseLeave={() => setHoveredGear(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white border-b-2 border-emerald-700 px-3 py-1 text-[11px] font-black shadow"
               >
                 <Zap className="w-3 h-3" />
                 <span>Dưa Hấu (+2 lá)</span>
@@ -389,14 +508,14 @@ export function GameHUD() {
                 <button
                   onClick={() => drawCard(isHandFull ? selectedHandIds[0] : undefined)}
                   disabled={isHandFull && selectedHandIds.length !== 1}
-                  className="rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-45 text-white px-3.5 py-1.5 text-xs font-black shadow"
+                  className="font-cute rounded-2xl bg-sky-500 hover:bg-sky-600 disabled:opacity-45 border-b-[3px] border-sky-700 text-white px-4 py-1 text-xs font-extrabold shadow"
                 >
                   {isHandFull ? 'Bỏ 1 & Rút bài' : 'Rút bài [Space]'}
                 </button>
                 <button
                   onClick={attemptCapture}
                   disabled={!canCapture}
-                  className="inline-flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white px-4 py-1.5 text-xs font-black shadow"
+                  className="font-cute inline-flex items-center gap-1 rounded-2xl bg-amber-400 hover:bg-amber-500 disabled:opacity-40 border-b-[3px] border-amber-600 text-amber-950 px-4 py-1 text-xs font-extrabold shadow"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Tương Tác ({diceCount})</span>
@@ -406,7 +525,7 @@ export function GameHUD() {
             <button
               onClick={toggleSortMode}
               title="Sắp xếp bài [S]"
-              className="inline-flex items-center gap-1 rounded-xl bg-white/95 hover:bg-slate-100 border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 shadow"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#FFFDF5] hover:bg-slate-100 border-2 border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 shadow"
             >
               <ArrowUpDown className="w-3.5 h-3.5" />
               <span>{handSortMode === 'suit' ? 'Màu' : 'Số'}</span>
@@ -414,42 +533,60 @@ export function GameHUD() {
             <button
               onClick={() => setOpenModal(openModal === 'emotes' ? 'none' : 'emotes')}
               title="Biểu cảm 3D"
-              className="p-1.5 rounded-xl bg-white/95 hover:bg-amber-50 border border-amber-200 text-amber-600 shadow"
+              className="p-1.5 rounded-xl bg-[#FFFDF5] hover:bg-amber-50 border-2 border-amber-200 text-amber-600 shadow"
             >
               <Smile className="w-4 h-4" />
             </button>
             <button
               onClick={() => setOpenModal(openModal === 'chat' ? 'none' : 'chat')}
               title="Chat & Nhật ký"
-              className="p-1.5 rounded-xl bg-white/95 hover:bg-emerald-50 border border-emerald-200 text-emerald-700 shadow"
+              className="p-1.5 rounded-xl bg-[#FFFDF5] hover:bg-emerald-50 border-2 border-emerald-200 text-emerald-700 shadow"
             >
               <MessageCircle className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Care Cards Hand */}
-        <div className="flex items-center justify-center gap-1.5 rounded-2xl bg-white/85 border border-emerald-200 shadow-xl px-3 py-2">
-          <div className="text-[10px] font-black text-emerald-900 mr-1.5 leading-tight text-center shrink-0">
-            <div>TAY BÀI</div>
-            <div className="text-xs">{snapshot.myHand.length}/{handLimit}</div>
+        {/* Cute Pastel Tabletop Care Hand */}
+        <div className="flex items-center justify-center gap-2 rounded-[22px] bg-[#FFFDF5]/90 border-2 border-emerald-200 border-b-[3px] shadow-xl px-3 py-2">
+          <div className="text-[10px] font-black text-emerald-900 mr-1 leading-tight text-center shrink-0">
+            <div className="font-cute text-xs">TAY BÀI</div>
+            <div className="text-[11px] text-amber-700">{snapshot.myHand.length}/{handLimit}</div>
           </div>
           <div className="flex items-center justify-center gap-1.5 flex-wrap">
-            {sortedHand.map((card) => {
+            {sortedHand.map((card, idx) => {
               if (card.kind !== 'number') return null;
               const sel = selectedHandIds.includes(card.id);
               const style = SUIT_STYLE[card.suit];
+              const total = sortedHand.length;
+              const tilt = total > 1 ? ((idx - (total - 1) * 0.5) / total) * 5.5 : 0;
               return (
                 <button
                   key={card.id}
                   onClick={() => toggleHandCard(card.id)}
-                  className={`relative w-[54px] h-[74px] rounded-xl border-2 flex flex-col items-center justify-between py-1.5 font-black shadow-md transition-transform ${
-                    style.bg
-                  } ${sel ? '-translate-y-2.5 ring-2 ring-yellow-300 scale-105' : 'hover:-translate-y-1'}`}
+                  style={{
+                    transform: sel
+                      ? 'translateY(-11px) scale(1.07) rotate(0deg)'
+                      : `rotate(${tilt}deg)`,
+                  }}
+                  className={`relative w-[58px] h-[80px] rounded-2xl border-2 border-b-[4px] p-1 shadow-md transition-transform duration-150 hover:-translate-y-2 hover:scale-105 ${
+                    style.outer
+                  } ${sel ? 'ring-4 ring-yellow-300 z-10' : ''}`}
                 >
-                  <span className="text-[9px] font-bold opacity-90">{style.label}</span>
-                  <span className="text-2xl leading-none">{card.value}</span>
-                  <span className="text-[8px] font-bold opacity-80">{sel ? 'CHỌN' : '·'}</span>
+                  <div
+                    className={`w-full h-full rounded-[11px] flex flex-col items-center justify-between py-1 cute-polka ${style.inner}`}
+                  >
+                    <div className="w-full px-1 flex items-center justify-between text-[9px] font-black leading-none">
+                      <span>{card.value}</span>
+                      <span>{style.glyph}</span>
+                    </div>
+                    <div className={`font-cute text-[28px] font-extrabold leading-none ${style.text}`}>
+                      {card.value}
+                    </div>
+                    <span className={`rounded-full px-1.5 py-0.2 text-[7px] font-black ${style.badge}`}>
+                      {sel ? 'CHỌN' : style.label}
+                    </span>
+                  </div>
                 </button>
               );
             })}
@@ -457,7 +594,8 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* Popovers & Modals */}
+      {/* Hover Tooltip & Modals */}
+      <GearTooltip />
       {openModal === 'bgm' && <BgmPopover onClose={() => setOpenModal('none')} />}
       {openModal === 'rules' && <RulesModal onClose={() => setOpenModal('none')} />}
       {openModal === 'emotes' && <EmotePopover onClose={() => setOpenModal('none')} />}

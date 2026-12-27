@@ -32,6 +32,17 @@ interface ThrownFood {
   duration: number;
 }
 
+interface FloatingTextSlot {
+  active: boolean;
+  sprite: THREE.Sprite;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  texture: THREE.CanvasTexture;
+  life: number;
+  maxLife: number;
+  startY: number;
+}
+
 const TEX_URLS = {
   star1: '/assets/particles/star_01.png',
   star4: '/assets/particles/star_04.png',
@@ -56,6 +67,7 @@ const TEX_URLS = {
   drops: '/assets/emotes/emote_drops.png',
   happy: '/assets/emotes/emote_faceHappy.png',
   sleep: '/assets/emotes/emote_sleep.png',
+  starEmote: '/assets/emotes/emote_star.png',
 } as const;
 
 type TexKey = keyof typeof TEX_URLS;
@@ -71,6 +83,7 @@ export class KenneyFx3D {
   private textures = new Map<TexKey, THREE.Texture>();
   private pool: SpriteParticle[] = [];
   private rings: RingWave[] = [];
+  private texts: FloatingTextSlot[] = [];
   private foods: ThrownFood[] = [];
   private foodTemplates: THREE.Object3D[] = [];
   private pollenTimer = 0;
@@ -127,6 +140,36 @@ export class KenneyFx3D {
         maxLife: 0.7,
         startScale: 0.6,
         endScale: 3.4,
+      });
+    }
+
+    // Pre-allocate 10 reusable floating text badges
+    for (let i = 0; i < 10; i++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 80;
+      const ctx = canvas.getContext('2d')!;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.scale.set(2.35, 0.74, 1);
+      this.group.add(sprite);
+      this.texts.push({
+        active: false,
+        sprite,
+        canvas,
+        ctx,
+        texture,
+        life: 0,
+        maxLife: 1.3,
+        startY: 1.5,
       });
     }
   }
@@ -219,16 +262,74 @@ export class KenneyFx3D {
     slot.mesh.visible = true;
   }
 
+  spawnFloatingText(
+    pos: THREE.Vector3,
+    text: string,
+    bgColor = '#fef3c7',
+    textColor = '#92400e',
+  ): void {
+    const slot = this.texts.find((t) => !t.active);
+    if (!slot) return;
+    const { ctx, canvas } = slot;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw rounded pill badge
+    const x = 14;
+    const y = 12;
+    const w = canvas.width - 28;
+    const h = canvas.height - 24;
+    const r = 24;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+
+    ctx.fillStyle = bgColor;
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.font = '800 32px "Baloo 2", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = textColor;
+    ctx.fillText(text, canvas.width * 0.5, canvas.height * 0.5 + 2);
+
+    slot.texture.needsUpdate = true;
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 1.35;
+    slot.startY = pos.y + 1.55;
+    slot.sprite.position.set(pos.x, slot.startY, pos.z);
+    (slot.sprite.material as THREE.SpriteMaterial).opacity = 1;
+    slot.sprite.visible = true;
+  }
+
   spawnTrailStar(pos: THREE.Vector3, isLegendary = false): void {
-    const key: TexKey = isLegendary ? (Math.random() < 0.5 ? 'star7' : 'flare1') : 'star4';
+    const keys: TexKey[] = isLegendary
+      ? ['star7', 'flare1', 'spark4']
+      : ['star1', 'star4', 'spark4'];
+    const tints = isLegendary
+      ? [0xffe066, 0xfde047, 0xfbbf24, 0xf472b6]
+      : [0xfff3a8, 0x7dd3fc, 0xf9a8d4, 0x86efac];
+    const key = keys[Math.floor(Math.random() * keys.length)];
+    const color = tints[Math.floor(Math.random() * tints.length)];
     this.spawn(
       key,
       pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.35)),
-      new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.7 + Math.random() * 0.6, (Math.random() - 0.5) * 0.4),
+      new THREE.Vector3((Math.random() - 0.5) * 0.45, 0.7 + Math.random() * 0.65, (Math.random() - 0.5) * 0.45),
       {
-        color: isLegendary ? 0xffe47a : 0xfff3a8,
-        maxLife: isLegendary ? 0.65 : 0.45,
-        startScale: isLegendary ? 0.75 : 0.5,
+        color,
+        maxLife: isLegendary ? 0.7 : 0.5,
+        startScale: isLegendary ? 0.78 : 0.52,
         endScale: 0.05,
         additive: true,
       },
@@ -353,19 +454,19 @@ export class KenneyFx3D {
     }
   }
 
-  playCaptureLandingBurst(pos: THREE.Vector3, isLegendary: boolean): void {
+  playCaptureLandingBurst(pos: THREE.Vector3, isLegendary: boolean, vp = 0): void {
     this.spawnRing(pos, isLegendary ? 0xfbbf24 : 0x34d399, 0.4, isLegendary ? 3.8 : 2.5, 0.75);
-    const count = isLegendary ? 26 : 14;
+    const count = isLegendary ? 28 : 16;
     for (let i = 0; i < count; i++) {
       const ang = (Math.PI * 2 * i) / count;
       const spd = (isLegendary ? 2.8 : 1.7) + Math.random() * 1.2;
       this.spawn(
-        i % 3 === 0 ? 'heart' : isLegendary ? 'star7' : 'star1',
+        i % 3 === 0 ? 'heart' : isLegendary ? 'star7' : i % 2 === 0 ? 'star4' : 'star1',
         pos.clone().add(new THREE.Vector3(0, 0.5, 0)),
         new THREE.Vector3(Math.cos(ang) * spd, 2.2 + Math.random() * 1.8, Math.sin(ang) * spd),
         {
           color: i % 3 === 0 ? 0xffffff : isLegendary ? 0xffe066 : 0xbef264,
-          maxLife: isLegendary ? 1.1 : 0.85,
+          maxLife: isLegendary ? 1.15 : 0.9,
           startScale: isLegendary ? 0.72 : 0.52,
           endScale: 0.1,
           gravity: 3.8,
@@ -379,6 +480,57 @@ export class KenneyFx3D {
       startScale: 0.9,
       endScale: 1.8,
     });
+    if (vp > 0) {
+      this.spawnFloatingText(
+        pos,
+        `+${vp} VP!`,
+        isLegendary ? '#fde047' : '#dcfce7',
+        isLegendary ? '#854d0e' : '#166534',
+      );
+    }
+  }
+
+  playGearMountBurst(pos: THREE.Vector3, label = 'Trang Bị!'): void {
+    this.spawnRing(new THREE.Vector3(pos.x, 0.18, pos.z), 0x38bdf8, 0.35, 2.3, 0.65);
+    this.spawn('light1', pos.clone().add(new THREE.Vector3(0, 0.1, 0)), new THREE.Vector3(0, 0.4, 0), {
+      color: 0xfef08a,
+      maxLife: 0.65,
+      startScale: 1.6,
+      endScale: 2.5,
+      additive: true,
+    });
+    for (let i = 0; i < 10; i++) {
+      const ang = (Math.PI * 2 * i) / 10;
+      this.spawn(
+        i % 2 === 0 ? 'star4' : 'spark4',
+        pos.clone(),
+        new THREE.Vector3(Math.cos(ang) * 1.4, 1.4 + Math.random() * 0.9, Math.sin(ang) * 1.4),
+        { color: i % 2 === 0 ? 0xfde047 : 0x7dd3fc, maxLife: 0.72, startScale: 0.48, endScale: 0.08, additive: true },
+      );
+    }
+    this.spawnFloatingText(pos.clone().add(new THREE.Vector3(0, -0.5, 0)), label, '#e0f2fe', '#075985');
+  }
+
+  playGearActivateBurst(pos: THREE.Vector3, label = 'Kích Hoạt!'): void {
+    this.spawnRing(new THREE.Vector3(pos.x, 0.18, pos.z), 0xfbbf24, 0.4, 2.8, 0.72);
+    this.spawn('magic4', pos.clone(), new THREE.Vector3(0, 0.9, 0), {
+      color: 0xfde047,
+      maxLife: 0.85,
+      startScale: 1.8,
+      endScale: 2.8,
+      additive: true,
+      spin: 4.0,
+    });
+    for (let i = 0; i < 12; i++) {
+      const ang = (Math.PI * 2 * i) / 12;
+      this.spawn(
+        i % 2 === 0 ? 'light3' : 'spark4',
+        pos.clone(),
+        new THREE.Vector3(Math.cos(ang) * 1.6, 2.2 + Math.random() * 1.0, Math.sin(ang) * 1.6),
+        { color: 0xfef08a, maxLife: 0.8, startScale: 0.52, endScale: 0.08, additive: true },
+      );
+    }
+    this.spawnFloatingText(pos.clone().add(new THREE.Vector3(0, -0.4, 0)), label, '#fef3c7', '#92400e');
   }
 
   playFailPoof(pos: THREE.Vector3): void {
@@ -447,11 +599,12 @@ export class KenneyFx3D {
     }
   }
 
-  spawnMoodBubble(pos: THREE.Vector3, kind: 'heart' | 'happy' | 'sleep'): void {
-    this.spawn(kind, pos.clone().add(new THREE.Vector3(0, 1.35, 0)), new THREE.Vector3(0, 0.55, 0), {
+  spawnMoodBubble(pos: THREE.Vector3, kind: 'heart' | 'happy' | 'star' | 'sleep'): void {
+    const texKey: TexKey = kind === 'star' ? 'starEmote' : kind;
+    this.spawn(texKey, pos.clone().add(new THREE.Vector3(0, 1.32, 0)), new THREE.Vector3(0, 0.55, 0), {
       maxLife: 1.35,
-      startScale: 0.52,
-      endScale: 0.4,
+      startScale: 0.5,
+      endScale: 0.38,
     });
   }
 
@@ -547,9 +700,31 @@ export class KenneyFx3D {
       r.mesh.scale.setScalar(r.startScale + (r.endScale - r.startScale) * ease);
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
     }
+
+    // Update floating text badges
+    for (const f of this.texts) {
+      if (!f.active) continue;
+      f.life += dt;
+      if (f.life >= f.maxLife) {
+        f.active = false;
+        f.sprite.visible = false;
+        continue;
+      }
+      const t = f.life / f.maxLife;
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      f.sprite.position.y = f.startY + easeOut * 1.45;
+      const mat = f.sprite.material as THREE.SpriteMaterial;
+      mat.opacity = t < 0.15 ? t / 0.15 : t > 0.72 ? (1 - t) / 0.28 : 1;
+      const pop = t < 0.18 ? 0.65 + (t / 0.18) * 0.42 : 1.0;
+      f.sprite.scale.set(2.35 * pop, 0.74 * pop, 1);
+    }
   }
 
   dispose(): void {
     this.ringGeo.dispose();
+    for (const t of this.texts) {
+      t.texture.dispose();
+      (t.sprite.material as THREE.SpriteMaterial).dispose();
+    }
   }
 }
